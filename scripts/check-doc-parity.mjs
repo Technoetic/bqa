@@ -75,6 +75,11 @@ for (const rel of [
   "docs/art/badge-license.svg",
 ]) {
   assertOk(`${rel} exists`, fs.existsSync(path.join(ROOT, rel)));
+  if (rel.endsWith(".svg") && fs.existsSync(path.join(ROOT, rel))) {
+    const svg = readText(rel);
+    // Catch unescaped bare '&' in XML SVG files
+    assertOk(`${rel} has no unescaped XML ampersand`, !/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(svg));
+  }
 }
 
 // 6. Browser dist bundles exist and match buildBundleSources() byte-for-byte

@@ -10,6 +10,7 @@ Python stdlib-only visual asset generator for mes-barcode-bqa:
 import os
 import struct
 import zlib
+from xml.sax.saxutils import escape as xml_escape
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -100,14 +101,16 @@ def make_badge(label, value, color):
     lw = max(56, len(label) * 7 + 16)
     vw = max(54, len(value) * 7 + 16)
     tw = lw + vw
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{tw}" height="22" role="img" aria-label="{label}: {value}">
+    elabel = xml_escape(label)
+    evalue = xml_escape(value)
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{tw}" height="22" role="img" aria-label="{elabel}: {evalue}">
   <rect width="{lw}" height="22" rx="4" fill="#1b2432"/>
   <rect x="{lw - 4}" width="8" height="22" fill="#1b2432"/>
   <rect x="{lw}" width="{vw}" height="22" rx="4" fill="{color}"/>
   <rect x="{lw}" width="6" height="22" fill="{color}"/>
   <g font-family="Segoe UI,Consolas,sans-serif" font-size="11" font-weight="600" text-anchor="middle">
-    <text x="{lw / 2:.1f}" y="15" fill="#d0d7de">{label}</text>
-    <text x="{lw + vw / 2:.1f}" y="15" fill="#ffffff">{value}</text>
+    <text x="{lw / 2:.1f}" y="15" fill="#d0d7de">{elabel}</text>
+    <text x="{lw + vw / 2:.1f}" y="15" fill="#ffffff">{evalue}</text>
   </g>
 </svg>
 """
@@ -185,20 +188,24 @@ def build_svgs():
 
     # KPI Overview SVG (960x132)
     cards = [
-        ("6-Gate Pre-Print BQA", "Integer Dot + Dual Decode", "Blocks 1.5-dot, margin:0, SST4@8dpmm", "#2f81f7"),
-        ("3-Tier Vision Cascade", "T-Distance + 15-Line Fan", "+0.67X ink spread & +-14 deg skew", "#3fb950"),
-        ("Lossless Input Layer", "Web Serial + KS X 5002", "0x1D preserved · Korean IME recovered", "#d29922"),
-        ("21 MES Controls", "B01–B21 Static Audit", "Full 1D/2D BQA · Loopback API · Demo", "#a371f7"),
+        ("6-Gate Pre-Print BQA", "Integer Dot &amp; Dual Decode", "Blocks 1.5-dot · margin:0 · SST4", "#2f81f7"),
+        ("3-Tier Vision Cascade", "T-Distance &amp; 15-Line Fan", "+0.67X ink spread · ±14° skew", "#3fb950"),
+        ("Lossless Input Layer", "Web Serial &amp; KS X 5002", "0x1D preserved · IME recovered", "#d29922"),
+        ("21 MES Controls", "B01–B21 Static Audit", "1D/2D BQA · Loopback API · Demo", "#a371f7"),
     ]
     card_svgs = []
     for idx, (title, main, sub, accent) in enumerate(cards):
         x = 16 + idx * 236
+        # Escape raw values (preserving explicit &amp; by writing plain '&' then xml_escape)
+        etitle = xml_escape(title)
+        emain = xml_escape(main.replace("&amp;", "&"))
+        esub = xml_escape(sub)
         card_svgs.append(f"""  <g>
     <rect x="{x}" y="14" width="220" height="104" rx="10" fill="#141b26" stroke="#2c3748"/>
     <rect x="{x}" y="14" width="220" height="4" rx="2" fill="{accent}"/>
-    <text x="{x + 14}" y="42" fill="#8b949e" font-size="11.5" font-weight="600">{title}</text>
-    <text x="{x + 14}" y="70" fill="#ffffff" font-size="16" font-weight="700">{main}</text>
-    <text x="{x + 14}" y="96" fill="#9fb3c8" font-size="11">{sub}</text>
+    <text x="{x + 14}" y="42" fill="#8b949e" font-size="11.5" font-weight="600">{etitle}</text>
+    <text x="{x + 14}" y="70" fill="#ffffff" font-size="14.5" font-weight="700">{emain}</text>
+    <text x="{x + 14}" y="96" fill="#9fb3c8" font-size="10.8">{esub}</text>
   </g>""")
 
     kpi = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 132" width="960" height="132" role="img" aria-label="MES Barcode BQA Architecture Overview">
