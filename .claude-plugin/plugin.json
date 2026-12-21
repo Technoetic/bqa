@@ -1,7 +1,7 @@
 {
   "name": "barcode-bqa",
-  "version": "0.1.0",
-  "description": "Manufacturing MES 1D/2D barcode quality assurance and recognition plugin: ISO/IEC 15416:2025/15415:2024/15417/18004/16022 & GS1 R26.0 pre-print gate (1D + QR + Data Matrix ECC200), integer-dot alignment, TPCL/ZPL, 3-tier T-distance + 15-line angular fan vision cascade, Web Serial 0x1D + Korean IME scancode guard, 12 degradations, and 21 static MES audit controls.",
+  "version": "0.2.0",
+  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls.",
   "author": {
     "name": "Technoetic"
   },

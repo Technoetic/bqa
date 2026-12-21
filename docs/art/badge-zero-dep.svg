@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="186" height="22" role="img" aria-label="runtime deps: 0 external">
-  <rect width="100" height="22" rx="4" fill="#1b2432"/>
-  <rect x="96" width="8" height="22" fill="#1b2432"/>
-  <rect x="100" width="86" height="22" rx="4" fill="#1f883d"/>
-  <rect x="100" width="6" height="22" fill="#1f883d"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="158" height="22" role="img" aria-label="reader: offline WASM">
+  <rect width="58" height="22" rx="4" fill="#1b2432"/>
+  <rect x="54" width="8" height="22" fill="#1b2432"/>
+  <rect x="58" width="100" height="22" rx="4" fill="#1f883d"/>
+  <rect x="58" width="6" height="22" fill="#1f883d"/>
   <g font-family="Segoe UI,Consolas,sans-serif" font-size="11" font-weight="600" text-anchor="middle">
-    <text x="50.0" y="15" fill="#d0d7de">runtime deps</text>
-    <text x="143.0" y="15" fill="#ffffff">0 external</text>
+    <text x="29.0" y="15" fill="#d0d7de">reader</text>
+    <text x="108.0" y="15" fill="#ffffff">offline WASM</text>
   </g>
 </svg>

@@ -1,19 +1,19 @@
 # Standards Coverage, Physics & Mathematical Verification
 
-All formulas and tables implemented in `mes-barcode-bqa` are verified against primary ISO/IEC catalogues, GS1 General Specifications Release 26.0, Toshiba Tec B-FV4 specifications, and exact numerical computation.
+The entries below identify the engineering references and assumptions used by the code. The implemented presets cover selected constraints. Confirm application-specific requirements against the applicable edition and trading-partner agreement. See [test methods](verification.md) for evidence and limits.
 
 ## 1. International Standards Reference Matrix (as of 2026-12-21)
 
-| Standard | Active Edition | Enforced / Modeled in `mes-barcode-bqa` |
+| Standard | Reference edition | Enforced / Modeled in `mes-barcode-bqa` |
 | :--- | :--- | :--- |
 | **ISO/IEC 15416** | **2025 (3rd ed.)** | Continuous 0.1 grading (0.0–4.0) logged via `validateIsoVerifierRecord()`; synthetic decode explicitly refused as ISO grade. |
 | **ISO/IEC 15415** | **2024 (3rd ed.)** | Continuous 0.1 grading (41 bands), PGH/PGV & CU metadata storage in `verify-results`. |
 | **ISO/IEC 29158** | **2025 (2nd ed.)** | DPM continuous grading with mandatory **always-round-down** (`Math.floor(g * 10) / 10`). |
-| **ISO/IEC 15417** | **2007 + Amd 1:2026** | DP-optimal Code 128 Set A/B/C encoder, `11n + 35` body + 20X QZ, Mod-103, ink-spread-invariant T-distance decoder (`5,6,4,2,2` Stop). |
+| **ISO/IEC 15417** | **2007 + Amd 1:2026** | DP-optimal Code 128 Set A/B/C encoder, `11n + 35` body + 20X QZ, Mod-103, T-distance decoder (`5,6,4,2,2` Stop). |
 | **ISO/IEC 16388** | **2023** | Code 39 encoder with optional Mod-43 check character and integer wide-to-narrow dot enforcement. |
-| **ISO/IEC 18004** | **2024** | Full QR Code v1–v10 (L/M/Q/H) encoder (GF(256) `0x11D` RS + 8-mask ISO penalty + BCH format/version) + independent RS syndrome & finder/format/version bitmap verifier with 4X quiet zone. |
-| **ISO/IEC 16022** | **2024 (3rd ed.)** | Full Data Matrix ECC200 & GS1 DataMatrix (`10×10`–`44×44` single & `2×2` multi-region) encoder (GF(256) `0x12D` RS + Utah placement + FNC1) + independent RS syndrome verifier with 1X quiet zone. |
-| **GS1 General Specs** | **Release 26.0 (2026-01)** | Table 7-6 predefined-length AIs, `0x1D` variable-length AI separation, Mod-10 GTIN/SSCC/GLN, YYMMDD date checks, SST 1/2/4/5 constraints. |
+| **ISO/IEC 18004** | **2024** | QR Code v1–v10 (L/M/Q/H) encoder (GF(256) `0x11D` RS + 8-mask ISO penalty + BCH format/version) + independent RS syndrome & finder/format/version bitmap verifier with 4X quiet zone. |
+| **ISO/IEC 16022** | **2024 (3rd ed.)** | Data Matrix ECC200 & GS1 DataMatrix (`10×10`–`44×44` single & `2×2` multi-region) encoder (GF(256) `0x12D` RS + Utah placement + FNC1) + independent RS syndrome verifier with 1X quiet zone. |
+| **GS1 General Specs** | **Release 26.0 (2026-01)** | Supported subset of Table 7-6 predefined-length AIs, `0x1D` variable-length AI separation, Mod-10 GTIN/SSCC/GLN, YYMMDD date checks, SST 1/2/4/5 constraints. |
 
 ## 2. Physical Printhead Density & Integer-Dot Alignment
 
@@ -26,15 +26,13 @@ All formulas and tables implemented in `mes-barcode-bqa` are verified against pr
   - **GS1 SST 4:** **5 dots (`0.4237 mm`)** fits cleanly.
   - **EAN-13 POS compliance:** 3-dot (`0.2542 mm`, **77.0%**) fails 80% POS minimum; **4 dots (`0.3390 mm`, 102.7%)** passes.
 
-## 3. Optical Physics & 3-Tier Vision Cascade
+## 3. Optical model and recognition
 
-1. **Modules-to-Pixels (PPM):** `PPM = (N_sensor * X) / FOV`. Single-frame optical collapse occurs near `PPM < 1.0` (`MTF50 < 0.25`).
-2. **Linear Motion Blur OTF:** `H(f0) = |sinc(0.5 * L_blur / X)|`.
-   - `L_blur / X = 0.50` → `90.03%` (classical edge-decoder limit)
-   - `L_blur / X = 1.00` → `63.66%`
-   - `L_blur / X = 2.00` → `0.00%` (first spectral null — physically unrecoverable)
-3. **3-Tier Expected Latency:** `2.0 + 0.10 * 12.0 + 0.02 * 45.0 = 4.10 ms` (`10.98×` speedup vs unconditional 45 ms Tier 3).
-4. **Blur Gate:** `computeBlurMetrics()` computes 2D discrete Laplacian variance `Var(∇²I)` and sets `shouldInvokeDeblur = false` on sharp frames to prevent clean-frame degradation (`100% → 31%` observed in `limousyf` 2025–2026).
+The projected pixels per module are `N_sensor × X / FOV` along the measurement axis. The uniform-motion model uses `|sinc(0.5 × L_blur / X)|` at the fundamental. A blur length of two modules produces the first null in this simplified model. Focus, motion, exposure and the scanner optics all influence actual reads. These predictions do not give a universal camera threshold.
+
+The fast path considers native detections when enabled and multi-row Code 128 consensus. The next stage tries local contrast and an angular scan fan. The full-frame fallback uses the embedded ZXing-C++ reader or a custom decoder. The optional recovery passes try one-pixel horizontal corrections, contrast expansion and a reversed direction for matrix codes. Conflicting recovery results are rejected. A pristine image must decode without recovery for digital approval.
+
+For an illustrative latency model, `2.0 + 0.10 × 12.0 + 0.02 × 45.0 = 4.10 ms`. Use measured tier frequencies, cold startup and actual frame times for capacity planning. The blur metric is diagnostic. The software performs no learned deblurring.
 
 ## 4. Clopper–Pearson Exact One-Sided 95% LCL Sample Sizes
 

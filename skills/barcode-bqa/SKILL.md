@@ -1,40 +1,32 @@
 ---
 name: barcode-bqa
-description: Pre-print 1D/2D Barcode Quality Assurance (BQA) for manufacturing MES — integer-dot alignment, ISO/IEC 15417 Code 128 DP optimization, GS1 Release 26.0 Table 7-6 validation, TOSHIBA B-FV4 TPCL / ZPL II generation, 12 deterministic degradation stress tests, and Clopper–Pearson 95% LCL sample planning. Use when designing, generating, validating, or troubleshooting thermal barcode labels and pre-print BQA pipelines.
+description: Design and test MES 1D and 2D labels, GS1 strings, dot-pitch selection, offline approval, print packets, thermal degradation and first-pass measurement.
 ---
 
-# MES Barcode BQA — Pre-Print Quality Assurance
+# MES Barcode BQA
 
-Work on the user's manufacturing MES or label printing workspace while keeping the installed plugin root separate from the target project. Resolve `<plugin-root>` as the second parent of `skills/barcode-bqa/SKILL.md` (or `CLAUDE_PLUGIN_ROOT` when set). Zero external npm downloads are required (`Node.js >= 22.16.0`).
+Use the directory containing `package.json` and `scripts/barcode-bqa.mjs` as `<plugin-root>`. Keep the user's project separate. Run Node.js 22.16+ locally. Use synthetic identifiers for reproductions.
 
-## Core Rules & Honest Boundaries
+## Investigate a missed scan
 
-1. **Integer dot alignment is mandatory:** Never allow fractional module dots (e.g., `1.5` dots on 203 dpi = 8 dpmm). Always verify `k = X * dotsPerMm` is a positive integer within the active SST X-dimension range.
-2. **Respect physical printer head density:** TOSHIBA B-FV4 GS (203 dpi) is `8.0 dpmm` (max width `108 mm`) and has **zero** integer dot candidates for GS1 SST 4 (`0.380–0.495 mm`). Route SST 4 2D jobs to 300 dpi (`11.8 dpmm` B-FV4 TS → 5 dots = `0.4237 mm`, or `12.0 dpmm` → 5 dots = `0.4167 mm`).
-3. **Never recommend unconditional 1px BWR on 203 dpi:** On 2-dot (`0.25 mm`) barcodes, subtracting 1 dot causes a −50% bar collapse. Software BWR is only allowed when `bwrDots / moduleDots <= 0.20` after physical darkness/speed tuning and verifier confirmation.
-4. **Software verification is NOT ISO certification:** Dual-decoder round-trip checks and 12-degradation simulations catch digital/geometric defects pre-print, but only a calibrated ISO/IEC 15426-1/-2 verifier measures physical ISO/IEC 15416:2025 / 15415:2024 / 29158:2025 grades.
+1. Separate a missing device read indication from missing characters, a rejected payload and an uncommitted MES transaction. Ask for the actual printer head density, stock and scanner configuration only when the workspace provides no evidence.
+2. Inspect the label dimensions, physical margins, caption, minimum X dimension and fixed symbology. Keep identifiers as strings. For GS1, encode the element string and specify mandatory AIs. Keep ASCII 29 separators. Fail on invalid GTIN, dates or unsupported fields. Respect fixed customer formats.
+3. Compare eligible pitches with `plan`. Inspect reasons for excluded candidates. Apply the selected integer pitch in a fresh approval. A 1-dot reduction on 2-dot bars removes half their width. Apply BWR only after measurement and within the supported 20% limit.
+4. Run the local verifier and inspect the 13-case degradation report. A different accepted value blocks issuance. Set `--max-no-reads` only to the process owner's documented tolerance. Verify the original label and the final print path separately.
+5. Use high-level printer jobs. Keep packets local unless explicitly authorized to send them. Raster jobs preserve the symbol and its margins. A separate caption may be needed in the host layout.
+6. Report observed counts and test conditions. Only calibrated, physical measurements can establish print-quality grades. Do not infer first-attempt success from a log of accepted scans.
 
-## Quick Commands
+## Commands
 
 ```sh
-# 1) Inspect printer profiles, label specs, SST presets, and 60/66 mm capacities
 node "<plugin-root>/scripts/barcode-bqa.mjs" profiles
-
-# 2) Run 6-gate pre-print approval + 12-degradation stress suite + SVG output
-node "<plugin-root>/scripts/barcode-bqa.mjs" approve --payload "LOT202612210001" --printer toshiba-bfv4-gs-203 --label 70x30 --stress --svg-out approved-label.svg
-
-# 3) Generate TOSHIBA B-FV4 native TPCL or ZPL II commands
-node "<plugin-root>/scripts/barcode-bqa.mjs" tpcl --payload "LOT202612210001" --dots 3 --json
-node "<plugin-root>/scripts/barcode-bqa.mjs" zpl --payload "LOT202612210001" --dots 3 --json
-
-# 4) Validate GS1 Release 26.0 Table 7-6 element strings (preserving 0x1D and leading zeros)
-node "<plugin-root>/scripts/barcode-bqa.mjs" gs1 --payload "]C1010950600013435210LOT009\x1d1727123121SN00042"
-
-# 5) Compute Clopper-Pearson one-sided 95% LCL sample sizes (c=0, 1, 2)
+node "<plugin-root>/scripts/barcode-bqa.mjs" plan --payload LOT-007 --label 70x30
+node "<plugin-root>/scripts/barcode-bqa.mjs" approve --payload LOT-007 --dots 3 --stress --svg-out test-label.svg
+node "<plugin-root>/scripts/barcode-bqa.mjs" tpcl --payload LOT-007 --raster --json
+node "<plugin-root>/scripts/barcode-bqa.mjs" zpl --payload LOT-007 --raster --json
+node "<plugin-root>/scripts/barcode-bqa.mjs" approve --symbology GS1_DATAMATRIX --payload "010950600013435210L1\x1d21S1" --required-ais 01,10,21 --stress
 node "<plugin-root>/scripts/barcode-bqa.mjs" lcl --target 0.999
-
-# 6) Generate self-contained offline interactive HTML workbench
 node "<plugin-root>/scripts/barcode-bqa.mjs" demo --out bqa-workbench.html
 ```
 
-See also [mes-barcode-audit](../mes-barcode-audit/SKILL.md) and [mes-camera-scan](../mes-camera-scan/SKILL.md).
+See [verification](../../docs/verification.md), [integration](../../docs/mes-integration.md), [source audit](../mes-barcode-audit/SKILL.md) and [scanner inputs](../mes-camera-scan/SKILL.md).

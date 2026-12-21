@@ -5,6 +5,7 @@
  */
 
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BQA_ENGINE_VERSION } from "../lib/core/profiles.mjs";
@@ -88,6 +89,14 @@ const distEsm = fs.existsSync(path.join(ROOT, "dist/mes-barcode-bqa.mjs")) ? rea
 const distIife = fs.existsSync(path.join(ROOT, "dist/mes-barcode-bqa.global.js")) ? readText("dist/mes-barcode-bqa.global.js") : null;
 assertOk("dist/mes-barcode-bqa.mjs matches source", distEsm === esmBody);
 assertOk("dist/mes-barcode-bqa.global.js matches source", distIife === iifeBody);
+
+// Fail on silent reader substitution or removal of the embedded notices.
+const reader = readText("vendor/zxing-reader.mjs");
+assertEq("pinned offline reader sha256", createHash("sha256").update(reader).digest("hex"),
+  "c69e89b9e2a783ea5534e36e1830ef05c6ca3af73fee7cd272cab4ad61299b2c");
+assertOk("third-party notices are embedded", reader.includes(readText("THIRD_PARTY_NOTICES.txt")));
+assertOk("no remote reader loader", !reader.includes("jsdelivr") && reader.includes("wasmBinary"));
+assertOk("source badge matches current engine", readText("docs/art/badge-release.svg").includes("v" + pkg.version));
 
 // 7. Public repo hygiene & stale-count parity (zero private identifiers, local paths, secrets, or stale control counts)
 const genericHygienePatterns = [

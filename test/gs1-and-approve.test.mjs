@@ -107,7 +107,7 @@ test("approve() blocks 1.5-dot, unsafe 1-dot BWR on 2-dot, QZ<7, overflow, and d
   assert.ok(res.artifact.svg.includes('shape-rendering="crispEdges"'));
   assert.ok(res.artifact.svg.includes("mm"));
 
-  const sst4Blocked = await validateAndApproveLabel({ payload: "0109506000134352", symbology: "GS1_128", printerProfileId: "toshiba-bfv4-gs-203", labelSpecId: "70x30", sstPresetId: "gs1-sst4-2d-mro" });
+  const sst4Blocked = await validateAndApproveLabel({ payload: "0109506000134352", symbology: "GS1_DATAMATRIX", printerProfileId: "toshiba-bfv4-gs-203", labelSpecId: "70x30", sstPresetId: "gs1-sst4-2d-mro" });
   assert.equal(sst4Blocked.approved, false);
   assert.ok(sst4Blocked.reasonCodes.includes("NO_INTEGER_DOT_CANDIDATE_FOR_PRINTER_AND_SST"));
   assert.equal(sst4Blocked.recommendedFallback?.printerProfileId, "toshiba-bfv4-ts-300");

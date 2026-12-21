@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * MES Barcode BQA CLI (`barcode-bqa`).
- * Zero external runtime dependencies (Node.js >= 22.16.0).
+ * Embedded offline reader (Node.js >= 22.16.0).
  *
  * Subcommands:
  *   check     Audit a Web MES codebase against 21 deterministic barcode controls (B01-B21)
- *   approve   Run 6-gate pre-print BQA approval + optional 12-degradation stress profile & SVG/TPCL
+ *   approve   Run 6-gate pre-print BQA approval + optional 13-case stress profile & SVG/PNG
  *   validate  Validate a payload/printer/label/SST combination & integer-dot candidates
- *   tpcl      Generate TOSHIBA B-FV4 native TPCL command packet
- *   zpl       Generate ZPL II native Code 128 command packet
+ *   tpcl      Create an approved TPCL packet (native or SG)
+ *   zpl       Create an approved ZPL packet (native or ^GF)
  *   gs1       Parse and validate GS1 Release 26.0 / MES compound barcode payloads
  *   degrade   Run all 13 deterministic degradation stress tests on a payload
  *   lcl       Calculate exact Clopper-Pearson one-sided 95% LCL sample sizes or lower bound
@@ -26,12 +26,11 @@ import {
   SST_PRESETS,
   validIntegerDotCandidates,
   code128Capacity,
-  validateAndApproveLabel,
-  buildTpclLabel,
-  buildZplCode128Label,
+  validateAndApproveLabel, recommendLabelPitch,
+  buildApprovedPrinterJob,
+  getPrinterProfile,
+  getLabelSpec,
   parseMesBarcodePayload,
-  runDegradationStressSuite,
-  runVisionCascade,
   clopperPearsonMinSamples,
   clopperPearsonLowerBound,
 } from "../lib/core/index.mjs";
@@ -79,11 +78,14 @@ Commands:
   approve    --payload <str> [--symbology CODE128|GS1_128|CODE39|ITF14|EAN13|QR|DATAMATRIX|GS1_DATAMATRIX]
              [--printer toshiba-bfv4-gs-203] [--label 70x30] [--sst mes-internal-1d]
              [--dots <int>] [--svg-out <new-file>] [--png-out <new-file>] [--stress] [--json]
+  plan       --payload <str> [--symbology ...] [--printer ...] [--label ...] [--max-no-reads 0..13]
   validate   --payload <str> [--printer ...] [--label ...] [--sst ...] [--dots <num>] [--json]
   tpcl       --payload <str> [--dots 3] [--pitch 33] [--width 70] [--height 30] [--json]
   zpl        --payload <str> [--dots 3] [--bar-height-dots 104] [--gs1] [--json]
   gs1        --payload <str> [--json]
-  degrade    --payload <str> [--dots 3] [--json]
+  degrade    --payload <str> [--symbology ...] [--dots <int>] [--max-no-reads 0..13]
+  Label and printer options include --ecc L|M|Q|H, --bwr <dots>, --no-mod43, --no-hri,
+             --required-ais 01,10, --stress, --max-no-reads 0..13 and --raster (printer commands).
   lcl        [--target 0.999] [--max-failures 0] [--trials N --failures F] [--json]
   profiles   [--json]
   demo       --out <new-html-file>
@@ -144,87 +146,98 @@ async function main() {
     return;
   }
 
-  if (cmd === "approve" || cmd === "validate") {
-    const payload = unescapeControl(flags.payload);
-    if (!payload) {
-      console.error("ERROR: --payload <str> is required.");
-      process.exit(1);
+  if (["approve","validate","degrade","tpcl","zpl","plan"].includes(cmd)) {
+    if (cmd !== "degrade" && (typeof flags.payload !== "string" || !flags.payload)) {
+      throw new Error("--payload <str> is required");
     }
-    const res = await validateAndApproveLabel({
-      payload,
-      symbology: flags.symbology ?? "CODE128",
-      printerProfileId: flags.printer ?? "toshiba-bfv4-gs-203",
-      labelSpecId: flags.label ?? "70x30",
-      sstPresetId: flags.sst ?? null,
-      moduleDots: flags.dots !== undefined ? Number(flags.dots) : null,
-      barHeightMm: flags["bar-height"] !== undefined ? Number(flags["bar-height"]) : null,
-      renderSvg: cmd === "approve",
-      renderPng: Boolean(flags["png-out"]),
-    });
-
-    let stress = null;
-    let stressSkippedReason = null;
-    if (cmd === "approve" && res.approved && flags.stress) {
-      if (res.artifact.symbology === "CODE128" || res.artifact.symbology === "GS1_128") {
-        stress = runDegradationStressSuite(res.artifact.bitmap, res.artifact.widthDots, res.artifact.heightDots, payload);
-      } else {
-        stressSkippedReason = `1D Code 128 degradation stress suite does not apply to ${res.artifact.symbology}`;
+    const payload = unescapeControl(flags.payload ?? "MES20261221");
+    const number = (key, fallback) => {
+      if (flags[key] === undefined) return fallback;
+      if (typeof flags[key] !== "string" || !flags[key].trim() || !Number.isFinite(Number(flags[key]))) {
+        throw new Error("Invalid numeric option --" + key);
       }
-    }
-    if (cmd === "approve" && res.approved && flags["svg-out"]) {
-      const outPath = path.resolve(String(flags["svg-out"]));
-      if (fs.existsSync(outPath) && !flags.force) {
-        console.error(`ERROR: Output file already exists: ${outPath} (use --force to overwrite)`);
-        process.exit(1);
-      }
-      fs.writeFileSync(outPath, res.artifact.svg, "utf8");
-    }
-    if (cmd === "approve" && res.approved && flags["png-out"] && res.artifact.pngDataUrl) {
-      const outPath = path.resolve(String(flags["png-out"]));
-      if (fs.existsSync(outPath) && !flags.force) {
-        console.error(`ERROR: Output file already exists: ${outPath} (use --force to overwrite)`);
-        process.exit(1);
-      }
-      const b64 = res.artifact.pngDataUrl.replace(/^data:image\/png;base64,/, "");
-      fs.writeFileSync(outPath, Buffer.from(b64, "base64"));
-    }
-
-    const sanitized = {
-      ...res,
-      artifact: res.artifact ? { ...res.artifact, bitmap: undefined, svg: flags["include-svg"] ? res.artifact.svg : `[SVG ${res.artifact.svg?.length ?? 0} bytes]` } : undefined,
-      ...(stress ? { stress } : {}),
-      ...(stressSkippedReason ? { stressSkippedReason } : {}),
+      return Number(flags[key]);
     };
-    console.log(JSON.stringify(sanitized, null, 2));
-    if (!res.approved) process.exit(2);
-    return;
-  }
-
-  if (cmd === "tpcl") {
-    const payload = unescapeControl(flags.payload);
-    const packet = buildTpclLabel({
-      pitchMm: Number(flags.pitch ?? 33),
-      printWidthMm: Number(flags.width ?? 70),
-      printHeightMm: Number(flags.height ?? 30),
-      narrowDots: Number(flags.dots ?? 3),
-      heightTenthMm: Number(flags["height-tenth"] ?? 130),
-      data: payload,
-      copies: Number(flags.copies ?? 1),
-    });
-    console.log(asJson ? JSON.stringify({ format: "TPCL", length: packet.length, packetEscaped: packet }) : packet);
-    return;
-  }
-
-  if (cmd === "zpl") {
-    const payload = unescapeControl(flags.payload);
-    const packet = buildZplCode128Label({
-      moduleDots: Number(flags.dots ?? 3),
-      barHeightDots: Number(flags["bar-height-dots"] ?? 104),
-      data: payload,
-      gs1: Boolean(flags.gs1),
-      copies: Number(flags.copies ?? 1),
-    });
-    console.log(asJson ? JSON.stringify({ format: "ZPL2", packet }) : packet);
+    const printerProfileId = flags.printer ?? "toshiba-bfv4-gs-203";
+    const printer = getPrinterProfile(printerProfileId);
+    const labelSpecId = flags.label ?? "70x30";
+    const label = getLabelSpec(labelSpecId);
+    let symbology = flags.symbology ?? "CODE128";
+    if (flags.gs1) {
+      if (symbology === "CODE128") symbology = "GS1_128";
+      if (symbology === "DATAMATRIX") symbology = "GS1_DATAMATRIX";
+    }
+    const isPrinter = cmd === "tpcl" || cmd === "zpl";
+    const heights = ["bar-height","bar-height-dots","height-tenth"].filter(k => k in flags);
+    if (heights.length > 1) throw new Error("Set just one bar height option");
+    const barHeightMm = flags["bar-height-dots"] !== undefined
+      ? number("bar-height-dots") / printer.dotsPerMm
+      : flags["height-tenth"] !== undefined ? number("height-tenth") / 10 : number("bar-height",null);
+    if ("bar-height-dots" in flags && !Number.isInteger(number("bar-height-dots"))) {
+      throw new Error("Expected an integer --bar-height-dots");
+    }
+    const request = {
+      payload, symbology, printerProfileId, labelSpecId,
+      labelSpec: {widthMm:number("width",label.widthMm), heightMm:number("height",label.heightMm),
+        marginMm:number("margin",label.marginMm)},
+      sstPresetId: flags.sst ?? null,
+      moduleDots: number("dots", null), barHeightMm,
+      bwrDots:number("bwr",0), qrEcc:flags.ecc ?? "M", code39Mod43:!flags["no-mod43"],
+      hriText:flags["no-hri"] ? "" : (flags.hri ?? null),
+      requireGs1:Boolean(flags.gs1), requiredAis:flags["required-ais"]?.split(",") ?? [],
+      renderSvg: cmd === "approve", renderPng: cmd === "approve" && Boolean(flags["png-out"]),
+      runDegradations: cmd === "degrade" || Boolean(flags.stress),
+      maxNoReads: number("max-no-reads",null),
+    };
+    if (cmd==="plan") {
+      const plan=await recommendLabelPitch(request);
+      console.log(JSON.stringify(plan,null,2));
+      if (plan.recommendedModuleDots==null) process.exitCode=2;
+      return;
+    }
+    const res = await validateAndApproveLabel(request);
+    if (!res.approved) {
+      const detail = JSON.stringify(res,null,2);
+      if (isPrinter && !asJson) console.error(detail);
+      else console.log(detail);
+      process.exitCode = 2;
+      return;
+    }
+    if (isPrinter) {
+      const job = buildApprovedPrinterJob(res, {
+        copies:number("copies",1), pitchMm:number("pitch",undefined), forceDotmap:Boolean(flags.raster),
+        emitTpcl:cmd==="tpcl", emitZpl:cmd==="zpl",
+      });
+      const packet = job[cmd];
+      if (!asJson) process.stdout.write(packet);
+      else console.log(JSON.stringify({
+        format:cmd==="tpcl"?"TPCL":"ZPL2", encoding:job[cmd+"Format"],
+        length:Buffer.byteLength(packet), sha256:res.artifact.sha256, hri:job[cmd+"Hri"],
+        ...(cmd==="tpcl"?{packetEscaped:packet}:{packet}),
+        ...(res.stressProfile?{stress:res.stressProfile}:{}),
+      }));
+      return;
+    }
+    if (cmd === "degrade") {
+      console.log(JSON.stringify({moduleDots:res.artifact.moduleDots,...res.stressProfile},null,2));
+      return;
+    }
+    if (cmd === "approve") {
+      const outputs = [];
+      if (flags["svg-out"]) outputs.push([path.resolve(flags["svg-out"]),res.artifact.svg]);
+      if (flags["png-out"]) outputs.push([path.resolve(flags["png-out"]),Buffer.from(res.artifact.pngDataUrl.split(",")[1],"base64")]);
+      if (outputs.length > 1 && outputs[0][0] === outputs[1][0]) throw new Error("Use different output paths");
+      for (const [name] of outputs) {
+        if (!flags.force && fs.existsSync(name)) throw new Error("Output file already exists " + name);
+      }
+      for (const [name,data] of outputs) fs.writeFileSync(name,data,{flag:flags.force?"w":"wx"});
+    }
+    const {stressProfile,artifact,...meta} = res;
+    console.log(JSON.stringify({
+      ...meta, artifact:{...artifact,bitmap:undefined,
+        svg:flags["include-svg"] ? artifact.svg : "[SVG " + Buffer.byteLength(artifact.svg??"") + " bytes]"},
+      ...(stressProfile?{stress:stressProfile}:{}),
+    }, null, 2));
     return;
   }
 
@@ -236,40 +249,11 @@ async function main() {
     return;
   }
 
-  if (cmd === "degrade") {
-    const payload = unescapeControl(flags.payload ?? "MES20261221");
-    const dots = Number(flags.dots ?? 3);
-    const approved = await validateAndApproveLabel({
-      payload,
-      symbology: "CODE128",
-      printerProfileId: flags.printer ?? "toshiba-bfv4-gs-203",
-      labelSpecId: flags.label ?? "70x30",
-      sstPresetId: "mes-internal-1d",
-      moduleDots: dots,
-      renderSvg: false,
-    });
-    if (!approved.approved) {
-      console.error(JSON.stringify(approved, null, 2));
-      process.exit(2);
-    }
-    const { bitmap, widthDots: w, heightDots: h } = approved.artifact;
-    const baseSummary = runDegradationStressSuite(bitmap, w, h, payload);
-    // Also evaluate 3-tier vision cascade on the 4-degree rotated variant
-    const cascadeHits = [];
-    for (const r of baseSummary.results) {
-      cascadeHits.push(r);
-    }
-    // Verify zero misreads across 3-tier cascade on base bitmap
-    const baseCascade = await runVisionCascade({ gray: bitmap, width: w, height: h, invertLuminance: false, minAgreement: 1 });
-    console.log(JSON.stringify({ payload, moduleDots: dots, baseCascadeOk: baseCascade.ok, ...baseSummary }, null, 2));
-    if (baseSummary.misreads > 0) process.exit(2);
-    return;
-  }
-
   if (cmd === "lcl") {
     if (flags.trials !== undefined) {
       const trials = Number(flags.trials);
       const failures = Number(flags.failures ?? 0);
+      if (!Number.isSafeInteger(trials) || trials < 1) throw new Error("INVALID_TRIALS");
       const lcl = clopperPearsonLowerBound(trials, failures, 0.05);
       console.log(JSON.stringify({ trials, failures, observedRate: Number(((trials - failures) / trials).toFixed(6)), oneSided95Lcl: lcl }, null, 2));
       return;
@@ -278,6 +262,8 @@ async function main() {
     const out = {
       targetRate: target,
       alpha: 0.05,
+      ...(flags["max-failures"] === undefined ? {} : {requestedMinimum:
+        clopperPearsonMinSamples(target,Number(flags["max-failures"]))}),
       minSamples: {
         c0: clopperPearsonMinSamples(target, 0, 0.05),
         c1: clopperPearsonMinSamples(target, 1, 0.05),

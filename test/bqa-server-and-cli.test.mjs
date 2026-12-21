@@ -65,7 +65,8 @@ test("BQA HTTP server enforces loopback host, Bearer token auth, approval/decode
     assert.equal(utf8QrJson.approved, true);
     assert.equal(utf8QrJson.tpclFormat, "SG_DOTMAP");
     assert.ok(utf8QrJson.tpcl.includes("\x1bSG;"));
-    assert.ok(utf8QrJson.zplSkippedReason);
+    assert.equal(utf8QrJson.zplFormat, "GF_DOTMAP");
+    assert.match(utf8QrJson.zpl, /\^GFA,/);
 
     const c39Http = await fetch(`${base}/bqa/v1/approve`, {
       method: "POST",
@@ -125,7 +126,8 @@ test("BQA HTTP server enforces loopback host, Bearer token auth, approval/decode
     assert.equal(vOk.status, 201);
 
     const kpi = await (await fetch(`${base}/bqa/v1/kpi`, { headers: auth })).json();
-    assert.equal(kpi.totalFirstTriggers, 2);
+    assert.equal(kpi.totalFirstTriggers, 1, "replaying a receipt does not produce a new physical trigger");
+    assert.equal(kpi.failureLayers.DUPLICATE_SCAN, 1);
     assert.equal(kpi.verifyRecordsCount, 1);
   } finally {
     await srv.close();
@@ -157,7 +159,9 @@ test("CLI subcommands (check, approve, gs1, lcl, degrade, demo) execute cleanly"
 
   const qrOut = JSON.parse(execFileSync(process.execPath, [CLI, "approve", "--payload", "CLI-QR-TEST", "--symbology", "QR", "--label", "70x50", "--dots", "3", "--stress"], { encoding: "utf8" }));
   assert.equal(qrOut.approved, true);
-  assert.ok(qrOut.stressSkippedReason);
+  assert.equal(qrOut.stress.totalCases, 13);
+  assert.equal(qrOut.stress.baseCascadeOk, true);
+  assert.equal(qrOut.stress.misreads, 0);
 
   const tmpHtml = path.join(os.tmpdir(), `bqa-cli-demo-${Date.now()}.html`);
   try {

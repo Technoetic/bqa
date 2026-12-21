@@ -15,6 +15,7 @@ test("Browser IIFE bundle executes cleanly inside isolated VM sandbox (window.Me
   const sandbox = {
     globalThis: null,
     window: {},
+    WebAssembly, atob, URL, performance,
     TextEncoder,
     TextDecoder,
     Uint8Array,
@@ -48,7 +49,8 @@ test("Browser IIFE bundle executes cleanly inside isolated VM sandbox (window.Me
 
   // Verify 1D Code 128, 2D QR, and 2D Data Matrix ECC200 inside browser sandbox (using pure-JS SHA-256 fallback!)
   const r1 = await plugin.approveLabel({ payload: "SANDBOX128", symbology: "CODE128", moduleDots: 3, renderPng: true });
-  assert.equal(r1.approved, true);
+  assert.equal(r1.approved, true, r1.reasonCodes.join(","));
+  assert.ok(r1.decoderVersions.includes("zxing-cpp-wasm"));
   assert.equal(r1.artifact.sha256.length, 64);
   assert.ok(r1.artifact.pngDataUrl.startsWith("data:image/png;base64,"));
 

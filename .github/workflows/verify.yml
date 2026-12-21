@@ -11,7 +11,10 @@ permissions:
 
 jobs:
   verify:
-    name: Tests, Browser Bundle Freshness, Parity & Static Controls (Node 22)
+    name: Tests, bundle freshness, parity and audit (Node ${{ matrix.node }})
+    strategy:
+      matrix:
+        node: ["22.16.0", "24"]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -21,12 +24,12 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: ${{ matrix.node }}
 
       - name: Run full Node.js test suite
         run: npm test
 
-      - name: Verify zero-dep browser bundle freshness
+      - name: Verify offline browser bundle freshness
         run: npm run check:browser
 
       - name: Run doc-code parity and hygiene checks
@@ -45,6 +48,12 @@ jobs:
               console.log("Verified all 21/21 controls triggered on defective fixture:", r.findingsCount, "findings");
             });
           '
+
+      - name: Verify PNG pixels, label decisions and scan quality
+        run: |
+          npm run verify:labels
+          node scripts/benchmark-labels.mjs --check
+          node scripts/benchmark-labels.mjs --extended --check
 
       - name: Verify offline workbench demo generation
         run: node scripts/barcode-bqa.mjs demo --out /tmp/bqa-workbench-ci.html

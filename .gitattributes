@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.png binary
 *.ico binary
+vendor/zxing-reader.mjs linguist-generated=true
+dist/mes-barcode-bqa.* linguist-generated=true

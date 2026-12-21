@@ -34,7 +34,7 @@ test("ISO/IEC 18004 QR Code (L/M/Q/H, versions 1-8) encodes & passes independent
       renderPng: true,
     });
     assert.equal(res.approved, true, `QR failed for ${payload} (${ecc}): ${res.reasonCodes}`);
-    assert.deepEqual(res.decoderVersions, ["bqa-qr-rs-verifier"]);
+    assert.deepEqual(res.decoderVersions, ["bqa-qr-rs-verifier", "zxing-cpp-wasm"]);
     assert.ok(res.artifact.svg.includes('shape-rendering="crispEdges"'));
     assert.ok(res.artifact.pngDataUrl.startsWith("data:image/png;base64,"));
     // Verify alignment pattern center (6, 24) is dark on v8
@@ -83,7 +83,7 @@ test("ISO/IEC 16022 Data Matrix ECC200 & GS1 DataMatrix (single & 2x2 multi-regi
       renderPng: true,
     });
     assert.equal(res.approved, true, `${tc.sym} failed for ${tc.payload}: ${res.reasonCodes}`);
-    assert.deepEqual(res.decoderVersions, ["bqa-datamatrix-rs-verifier"]);
+    assert.deepEqual(res.decoderVersions, ["bqa-datamatrix-rs-verifier", "zxing-cpp-wasm"]);
     const rawCheck = verifyDataMatrixBitmap(res.artifact.bitmap, res.artifact.widthDots, res.artifact.heightDots);
     assert.equal(rawCheck?.text, tc.payload);
     assert.equal(rawCheck?.kind, tc.sym);

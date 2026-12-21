@@ -1,23 +1,21 @@
 ---
 name: mes-camera-scan
-description: Upgrade browser camera barcode scanning, USB HID Korean IME input handling, and Web Serial (USB CDC) barcode integration in Web MES apps using the zero-dependency mes-barcode-bqa browser bundle (3-tier T-distance + 15-line angular fan + Laplacian Blur Gate + 2-frame consensus + KS X 5002 scancode ASCII restoration + 0x1D-safe framing).
+description: Integrate an offline MES camera and photo reader, USB HID keyboard wedge, Korean IME handling, Web Serial scanners, GS1 and per-operation first-attempt tracking.
 ---
 
-# MES Barcode BQA — Camera Recognition Cascade & Lossless Scanner Input
+# MES camera and scanner integration
 
-Use this skill when improving first-pass read rate (FPRR) in Web MES frontends (mobile/tablet camera scan modals, USB HID traceability terminals, or Web Serial stations).
+## Select a read path
 
-## Integration Checklist
+- Use `dist/mes-barcode-bqa.mjs` or `dist/mes-barcode-bqa.global.js` and initialize `prepareOfflineReader()` before acquisition. No network loader is needed. Confirm WASM execution works in the host environment.
+- For a camera, use `createCameraCascade` with an approved reference when available. Read in the visible region, pass distinct frame IDs from `requestVideoFrameCallback` and reset on operation change. Preserve the full frame for QR and Data Matrix. Allow only one eligible code. The optional `tier3Decoder` replaces the bundled reader for that stage.
+- For one photo, use `readBarcodePhoto(file,{approval})`. A plain decode without an approval cannot verify a specific operation.
+- For a keyboard scanner, use `attachScanInput`. Preserve the GS separator, leading zeros and the physical key stream. Reject a disrupted or unrecoverable frame. Korean QR payloads use the serial or camera parser.
+- For Web Serial, configure baud rate, trigger and no-read tokens for the actual device, pass `approval` to `connectWebSerialScanner` and disconnect on teardown. Keep raw transport bytes separate from the approved payload. Serial CR and LF frame boundaries never split on GS.
+- Configure Code 39 Mod43 transmission to match the scanner. Only strip a check character after verifying it. When the workflow requires a format, set `requireSymbology:true` on the approval and retain device evidence. Text-only scanner data can be insufficient.
 
-1. **Drop in the zero-dependency bundle:** Copy `dist/mes-barcode-bqa.global.js` (IIFE exposing `window.MesBarcodeBqa`) or import `dist/mes-barcode-bqa.mjs` (ESM). No npm install or bundler required.
-2. **Upgrade camera recognition (`createCameraCascade`):**
-   - **Tier 1:** Multi-row subpixel grayscale T-distance 1D decoding (survives ink spread up to `+0.67X` and low contrast where `HybridBinarizer` collapses) + native `BarcodeDetector` aim-line `>= 80%` crossing & side-by-side multi-barcode collision rejection (`AMBIGUOUS_MULTI_BARCODE`).
-   - **Tier 2:** Local-contrast stretch + **15-line angular fan (`-14°..+14°`)** for tilted labels + **Laplacian variance Blur Gate** (`shouldInvokeDeblur` returns `false` on sharp frames to prevent clean-frame degradation) + `requestVideoFrameCallback`-aware **2-distinct-frame consensus**.
-   - **Tier 3:** Plug existing `zxing-wasm` or legacy `ZXing` 2D QR/DataMatrix reader into `tier3Decoder` with a strict `budgetMs` timeout so mobile UI never freezes.
-3. **Preserve `0x1D` and recover Korean IME scans:**
-   - Replace blanket `replace(/[\x00-\x1f]+/g, " ")` with `parseMesBarcodePayload(raw)` so GS1-128 / GS1 DataMatrix `0x1D` separators and AIM IDs (`]C1`, `]d2`, `]Q3`) parse cleanly into structured AIs.
-   - Attach `attachScanInput(inputEl, { onScan, onDiagnostic })` to all barcode inputs for KS X 5002 `KeyA`–`KeyZ` hardware scancode ASCII recovery, virtual/pasted Hangul stripping, and `HID_FOCUS_LOST` telemetry.
-   - For fixed stations, migrate USB HID → USB CDC Virtual COM with `connectWebSerialScanner({ baudRate: 115200, onScan })`.
-4. **Replace unsafe `JsBarcode(..., { margin: 0 })` calls:** Use `renderApprovedSvg(svgEl, payload, { printerProfileId, labelSpecId })` for preview and send TPCL (`buildTpclLabel` / `buildTpclGraphicDotmap`) or ZPL II to the local print agent for production thermal printing.
+## Count attempts
 
-Refer to [docs/mes-integration.md](../../docs/mes-integration.md) for drop-in code examples.
+Use one operation identity per business action and one trigger ID per physical attempt. A retry gets a new trigger ID. A network replay reuses its trigger ID. Acknowledge `e2eCommitted` only after the host confirms storage. If using the camera together with an external attempt tracker, pass `telemetry:null` to avoid counting twice. Count a failed trigger or a defined acquisition timeout, never every empty video frame.
+
+Test loss of focus, Korean composition, split serial chunks, a missing separator, multiple labels, an old generation and an incorrect label with the same payload in a different format. Verify dispatch and callback behavior with synthetic records. Use [integration examples](../../docs/mes-integration.md) and the [field acceptance protocol](../../docs/verification.md).

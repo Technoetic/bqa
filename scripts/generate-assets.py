@@ -8,6 +8,7 @@ Python stdlib-only visual asset generator for mes-barcode-bqa:
 """
 
 import os
+import json
 import struct
 import zlib
 from xml.sax.saxutils import escape as xml_escape
@@ -117,14 +118,16 @@ def make_badge(label, value, color):
 
 
 def build_svgs():
+    with open(os.path.join(ROOT, "package.json"),encoding="utf-8") as source:
+        version = json.load(source)["version"]
     art = os.path.join(ROOT, "docs", "art")
     os.makedirs(art, exist_ok=True)
 
     badges = {
-        "badge-release.svg": make_badge("release", "v0.1.0", "#0f4c81"),
-        "badge-zero-dep.svg": make_badge("runtime deps", "0 external", "#1f883d"),
+        "badge-release.svg": make_badge("source", "v" + version, "#0f4c81"),
+        "badge-zero-dep.svg": make_badge("reader", "offline WASM", "#1f883d"),
         "badge-controls.svg": make_badge("MES controls", "21 static", "#6f42c1"),
-        "badge-tests.svg": make_badge("node --test", "100% pass", "#2da44e"),
+        "badge-tests.svg": make_badge("CI", "node --test", "#2da44e"),
         "badge-license.svg": make_badge("license", "MIT", "#57606a"),
     }
     for name, content in badges.items():
@@ -162,15 +165,15 @@ def build_svgs():
     <text x="42" y="54" fill="#58a6ff" font-size="12" font-weight="700" letter-spacing="1.6">MANUFACTURING MES BARCODE QUALITY ASSURANCE</text>
     <text x="42" y="98" fill="#ffffff" font-size="34" font-weight="800">MES Barcode BQA</text>
     <text x="42" y="130" fill="#9fb3c8" font-size="15">ISO/IEC 15416:2025 · 15415:2024 · 15417 · GS1 R26.0 · TOSHIBA B-FV4 TPCL</text>
-    <text x="42" y="156" fill="#c9d1d9" font-size="13.5">6-Gate Pre-Print Approval · 3-Tier T-Distance + 15-Line Angular Fan Cascade</text>
+    <text x="42" y="156" fill="#c9d1d9" font-size="13.5">8 Formats · Independent Decode · Photo Matching · TPCL / ZPL</text>
     <text x="42" y="178" fill="#c9d1d9" font-size="13.5">Web Serial 0x1D Framing · KS X 5002 Korean IME Scancode Guard · 21 Audit Controls</text>
   </g>
 
   <g font-family="Consolas,monospace" font-size="11.5">
     <rect x="42" y="200" width="166" height="28" rx="6" fill="#162b46" stroke="#2f81f7"/>
-    <text x="125" y="218" fill="#e6edf3" text-anchor="middle">0 External Deps</text>
+    <text x="125" y="218" fill="#e6edf3" text-anchor="middle">Offline WASM</text>
     <rect x="218" y="200" width="176" height="28" rx="6" fill="#133322" stroke="#3fb950"/>
-    <text x="306" y="218" fill="#7ee787" text-anchor="middle">12 Degradations · 0 SER</text>
+    <text x="306" y="218" fill="#7ee787" text-anchor="middle">13 Stress Scenarios</text>
     <rect x="404" y="200" width="186" height="28" rx="6" fill="#2a1e3e" stroke="#a371f7"/>
     <text x="497" y="218" fill="#d2a8ff" text-anchor="middle">AGY · Claude · Codex</text>
   </g>
@@ -188,8 +191,8 @@ def build_svgs():
 
     # KPI Overview SVG (960x132)
     cards = [
-        ("6-Gate Pre-Print BQA", "Integer Dot &amp; Dual Decode", "Blocks 1.5-dot · margin:0 · SST4", "#2f81f7"),
-        ("3-Tier Vision Cascade", "T-Distance &amp; 15-Line Fan", "+0.67X ink spread · ±14° skew", "#3fb950"),
+        ("6-Gate Pre-Print BQA", "Integer Dot &amp; Dual Decode", "1-bit PNG · SVG · TPCL / ZPL", "#2f81f7"),
+        ("3-Tier Vision Cascade", "T-Distance &amp; 15-Line Fan", "Barcode photo comparison", "#3fb950"),
         ("Lossless Input Layer", "Web Serial &amp; KS X 5002", "0x1D preserved · IME recovered", "#d29922"),
         ("21 MES Controls", "B01–B21 Static Audit", "1D/2D BQA · Loopback API · Demo", "#a371f7"),
     ]

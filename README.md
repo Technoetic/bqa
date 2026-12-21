@@ -1,79 +1,82 @@
 # MES Barcode BQA
 
 <div align="center">
-  <a href="https://github.com/Technoetic/mes-barcode-bqa/releases/tag/v0.1.0"><img src="docs/art/badge-release.svg" alt="Release v0.1.0"></a>
-  <a href="SECURITY.md"><img src="docs/art/badge-zero-dep.svg" alt="0 external runtime dependencies"></a>
-  <a href="docs/controls.md"><img src="docs/art/badge-controls.svg" alt="21 static MES controls"></a>
-  <a href=".github/workflows/verify.yml"><img src="docs/art/badge-tests.svg" alt="Node test 100% pass"></a>
-  <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT License"></a>
+  <a href="package.json"><img src="docs/art/badge-release.svg" alt="Source version"></a>
+  <a href="THIRD_PARTY_NOTICES.txt"><img src="docs/art/badge-zero-dep.svg" alt="Offline WASM reader"></a>
+  <a href="docs/controls.md"><img src="docs/art/badge-controls.svg" alt="21 static controls"></a>
+  <a href=".github/workflows/verify.yml"><img src="docs/art/badge-tests.svg" alt="Node tests in CI"></a>
+  <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT"></a>
 </div>
 
-<p align="center">
-  <img src="docs/art/hero.svg" alt="MES Barcode BQA — Manufacturing MES 1D/2D Barcode Quality Assurance &amp; Recognition Plugin">
-</p>
+![MES Barcode BQA](docs/art/hero.svg)
 
-**MES Barcode BQA**는 제조업 웹 MES 환경에서 1D·2D 바코드의 최초 1회 판독 성공률(FPRR)을 극대화하기 위한 **무의존성(Zero-Dependency) 바코드 품질 보증·인식 개선 플러그인**입니다. 브라우저 재래스터화·소수 도트(`1.5`-dot)·Quiet Zone 누락(`margin: 0`)·한글 IME 간섭·Web Serial `0x1D` 조기 절단·저품질 카메라 이진화 붕괴를 단일 엔진으로 차단하고, Antigravity CLI · Claude Code · Codex 에이전트 플러그인과 드롭인 브라우저 번들을 동시에 제공합니다.
+MES에서 **라벨을 인쇄하기 전에 원문과 바코드가 일치하는지 검사하고, 스캐너가 처음에 읽지 못한 이유를 추적**합니다. 반복 스캔이 발생하면 원본 생성, 인쇄 상태, 판독, 입력, MES 저장을 나눠 확인할 수 있습니다.
 
-<p align="center">
-  <img src="docs/art/kpi-overview.svg" alt="6-Gate Pre-Print BQA, 3-Tier Vision Cascade, Lossless Input Layer, 21 MES Controls">
-</p>
+## 오프라인으로 사용하기
 
-## 바로 시작하기
-
-| 하려는 일 | 스킬 / 모듈 | 바로 실행 |
-| :--- | :--- | :--- |
-| 웹 MES 소스코드의 바코드 P0~P2 결함 21종 정적 감사 | [mes-barcode-audit](skills/mes-barcode-audit/SKILL.md) | `node scripts/barcode-bqa.mjs check --project examples/mes-sample-bad` |
-| 인쇄 전 6단계 BQA 승인(1D 5종 + QR + Data Matrix ECC200) · SVG/1-bit PNG/TPCL | [barcode-bqa](skills/barcode-bqa/SKILL.md) | `node scripts/barcode-bqa.mjs approve --payload "LOT202612210001" --stress` |
-| 카메라 3계층 인식(T-거리·15라인 각도 팬·블러 게이트) + IME/Serial 가드 | [mes-camera-scan](skills/mes-camera-scan/SKILL.md) | `dist/mes-barcode-bqa.global.js` (`window.MesBarcodeBqa`) |
-| 오프라인 대화형 BQA 워크벤치 HTML 생성 | `lib/demo` | `node scripts/barcode-bqa.mjs demo --out bqa-workbench.html` |
-| 루프백 전용 로컬 BQA REST 서비스 실행 (`§13.2` 계약) | `lib/server` | `BQA_SERVER_TOKEN=... node scripts/barcode-bqa.mjs serve` |
-
-```mermaid
-flowchart LR
-  A["MES Payload / GS1 AI"] --> B["Gate 1–3: GS1 R26.0 & Integer Dot k=X*d"]
-  B --> C["Gate 4–6: Dual Decode + 12 Degradations + SHA-256"]
-  C --> D["Pixel-Exact SVG / TOSHIBA TPCL / ZPL II"]
-  E["Camera Frame / HID / Web Serial"] --> F["3-Tier Cascade: T-Distance -> 15-Line Fan + Blur Gate -> Tier 3"]
-  E --> G["KS X 5002 IME Scancode Recovery + 0x1D Framing"]
-  F --> H["4-Tuple Idempotent Commit & 8-KPI / Clopper-Pearson LCL"]
-  G --> H
-```
-
-## 핵심 기능 6가지
-
-1. **6단계 인쇄 전 BQA 게이트 — 전 1D·2D 심볼로지 실 인코더 + 독립 역디코더 (`lib/core/approve.mjs`, `code128.mjs`, `symbologies.mjs`, `qr.mjs`, `datamatrix.mjs`, `png1bit.mjs`):**
-   - **1D 5종:** ISO/IEC 15417 **Code 128 / GS1-128** (DP Set A/B/C 최적화 + Code Set C `"99"` 보존 + T-거리/Naive 이중 디코더), **Code 39** (Mod-43 + 정수 비율), **ITF-14** (Mod-10), **EAN-13** (POS 80% 하한 차단) — 전 종 독립 역디코더 내장.
-   - **2D 3종:** **ISO/IEC 18004:2024 QR Code** (v1–v10, GF(256) `0x11D` RS + 8-마스크 ISO 패널티 + BCH + 독립 RS 신드롬 검증기) 및 **ISO/IEC 16022:2024 Data Matrix ECC200 / GS1 DataMatrix** (`10×10–44×44`, GF(256) `0x12D` RS + Utah 배치 + FNC1 + 독립 RS 신드롬 검증기).
-   - **정수 도트 정렬 & 물리 피치 강제:** `1.5`-dot 소수 모듈 폭 차단, 명목 `25.4/203` DPI 위상 드리프트 차단(`8.0`/`11.8` dpmm 물리 피치 강제), 음수 `margin-left` Quiet Zone 침범 차단, 203 dpi `8 dpmm`에서의 **GS1 SST 4 (`0.380–0.495 mm`) 정수 도트 0건** 감지 및 300 dpi 라우팅 권고, 1-bit `crispEdges` SVG 및 물리 `pHYs` 청크 포함 **1-bit 무손실 PNG** 출력 + SHA-256 봉인.
-2. **네이티브 열전사 프린터 명령어 (`lib/core/printers.mjs`):**
-   - **TOSHIBA B-FV4 TPCL** (`[ESC] HD` 헤드 결손 검사, `[ESC] D/C/XB/RB` 1D·2D, `[ESC] SG` 1-bit 무손실 그래픽 도트맵, `[ESC] XS/WS`) 및 **ZPL II** (`^BC`/`^BQ`/`^BX` + `^FH\` 제어문자·인젝션 방어).
-3. **12종 결정론적 열화 스트레스 시험 (`lib/core/degradations.mjs`):**
-   - 잉크 번짐(`+0.67X`), 바 수축, 저/고농도, 모션 블러, 센서 노이즈, 감열 헤드 결손, 부분 가림, 회전(`4°`), 원근 왜곡, 소수 배율 재샘플링, 정반사 글레어, Quiet Zone 침범 13시나리오로 **오판독(SER) 0건** 검증.
-4. **카메라 3계층 적응형 인식 캐스케이드 (`lib/core/vision.mjs`):**
-   - **1계층:** 그레이스케일 다중 행 서브픽셀 T-거리 합의 + `BarcodeDetector` 조준선 `≥ 80%` 교차 및 나란히 붙은 **다중 바코드 충돌 차단(`AMBIGUOUS_MULTI_BARCODE`)**.
-   - **2계층:** 국소 대비 정규화 + **15라인 각도 팬(`−14° ~ +14°`)** 회전 복구 + **라플라시안 분산 블러 게이트**(`limousyf` 2025–2026 실증 반영: 선명한 프레임에 디블러 호출 금지) + `requestVideoFrameCallback` 기반 **서로 다른 2프레임 합의**.
-   - **3계층:** 잔여 시간 예산(`budgetMs`) 내 플러그인형 2D(`zxing-wasm`/ZXing/ONNX) 폴백 훅.
-5. **무손실 스캐너 입력 & GS1 R26.0 파서 (`lib/core/scanner-input.mjs`, `gs1.mjs`):**
-   - **Web Serial (USB CDC):** `\r`/`\n` 전용 프레이밍으로 **`0x1D`(GS) 조기 절단 버그 원천 제거**, 원시 HEX·선행 0·`TRIGGER`/`NO_READ` 이벤트 보존.
-   - **USB HID 한글 IME 가드:** KS X 5002 2벌식 하드웨어 스캔코드(`KeyA`–`KeyZ` + `Shift`/`CapsLock`, 겹모음·겹받침·도깨비불 포함) 즉시 영문 복원 + 가상 IME/붙여넣기 한글 제거 + `blur` 포커스 이탈 진단.
-6. **21종 정적 MES 감사 통제(`B01`–`B21`) + 8종 KPI · Clopper–Pearson 95% LCL (`lib/audit/`, `telemetry.mjs`):**
-   - 기존 웹 MES 소스를 스캔해 `JsBarcode(..., { margin: 0 })`, `25.4/203` 명목 DPI 드리프트, 음수 `margin-left` Quiet Zone 침범, 무체크섬 Code 39 우선 선택, `window.print()`, `0x1D` 파괴 정규식, 레거시 ZXing 단독 사용, 선행 0 `Number()` 절삭, 멱등키 누락 등을 즉시 적발합니다.
-
-## 정직한 기술 경계 (Honest Boundaries)
-
-> [!IMPORTANT]
-> - **소프트웨어 역디코딩 ≠ ISO/IEC 실물 적합 검증:** 본 플러그인의 이중 디코딩·12종 열화 시험은 인쇄 전 디지털/기하 결함을 차단하지만, 실물 라벨의 **ISO/IEC 15416:2025 / 15415:2024 / 29158:2025** 등급 판정은 반드시 교정된 **ISO/IEC 15426-1/-2 검증기**로 수행해야 합니다. `validateIsoVerifierRecord()`는 합성 디코딩 결과를 ISO 등급으로 기록하려는 시도를 명시적으로 거부합니다.
-> - **물리적 광학 한계:** `PPM < 1.0`, `MTF50 < 0.25`, 또는 모션 블러 `L_blur >= 2.0X` (`sinc(1) = 0`) 영역은 소프트웨어만으로 복구할 수 없으므로 물리 인쇄 품질·셔터·조명 개선이 선행되어야 합니다.
-> - **로컬 전용 BQA 서버:** `barcode-bqa serve`는 루프백(`127.0.0.1`/`::1`) 바인딩과 16자 이상 `BQA_SERVER_TOKEN` Bearer 인증을 강제합니다. 상세 보안 경계는 [SECURITY.md](SECURITY.md)를 참고하세요.
-
-## 문서 및 검증
-
-- [웹 MES 드롭인 연동 가이드](docs/mes-integration.md) · [21개 정적 통제 명세 (B01–B21)](docs/controls.md) · [표준·물리·수치 검산](docs/standards-and-math.md) · [1차 참고 자료 50선](docs/references.md)
-- 로컬 검증 실행 (`Node.js >= 22.16.0`, 외부 패키지 설치 없음):
+Node.js 22.16 이상에서 별도 패키지 설치 없이 실행됩니다. 저장소 루트에서 아래 명령을 실행한 뒤 `bqa-workbench.html`을 브라우저로 여세요. HTML 파일 하나에 한국어 화면과 판독기가 모두 들어 있습니다.
 
 ```sh
-npm test
-npm run check:browser
-npm run parity
+node scripts/barcode-bqa.mjs demo --out bqa-workbench.html
+```
+
+1. **인쇄 전 검사**에서 바코드 형식과 프린터, 라벨 규격을 선택합니다. 일반 원문 또는 GS1 요소 문자열을 입력합니다.
+2. **도트별 비교**를 누릅니다. 허용되는 정수 도트별로 13개 손상 조건을 시험하고, 미판독 수가 같은 후보는 기준 크기에 가까운 순으로 고릅니다. 추천한 도트로 다시 검사합니다.
+3. **13개 결과 보기**에서 번짐·반사·인쇄 누락 등으로 값이 달라졌는지 확인합니다. 오독은 1건부터 차단합니다. 미판독은 허용치를 설정한 경우 그 한도를 적용합니다.
+4. **라벨 사진 판독**에서 실제로 인쇄한 라벨 한 장을 찍은 사진을 선택합니다. 판독 형식과 바이트를 승인 원문에 대조합니다. 사진은 기기 안에서만 처리합니다.
+5. **첫 판독률**에서는 동일 조건의 독립적인 첫 시도 수와 실패 수로 단측 95% 신뢰하한을 계산합니다.
+
+## 명령줄
+
+```sh
+node scripts/barcode-bqa.mjs plan --symbology CODE128 --payload LOT-007 --label 70x30
+node scripts/barcode-bqa.mjs approve --payload LOT-007 --dots 3 --stress --max-no-reads 0 --svg-out sample.svg
+node scripts/barcode-bqa.mjs approve --symbology QR --payload "생산-01" --ecc H --png-out label.png
+node scripts/barcode-bqa.mjs approve --symbology GS1_DATAMATRIX --payload "010950600013435210L1\x1d21S1" --required-ais 01,10,21 --stress
+node scripts/barcode-bqa.mjs tpcl --payload LOT-007 --raster --json
+node scripts/barcode-bqa.mjs zpl --symbology QR --payload "생산-01" --json
+node scripts/barcode-bqa.mjs lcl --trials 2995 --failures 0
 node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-finding
 ```
+
+`plan`은 비교표만 반환합니다. `approve`·`tpcl`·`zpl`에서 `--stress`로 손상 시험을 켭니다. `--max-no-reads`는 0~13 사이의 정수를 받으며 손상 시험을 자동으로 켭니다. 검사를 통과하지 못한 발행 요청은 종료 코드 2를 반환합니다. `tpcl`·`zpl`은 프린터 명령을 출력합니다. 연결과 전송은 호스트가 담당합니다.
+
+## 지원 범위
+
+| 영역 | 구현과 제한 |
+| --- | --- |
+| 1D | Code 128, GS1-128, Code 39, EAN-13, ITF-14. Code 39의 Mod43 검사 문자는 인쇄 시 기본으로 추가합니다. 판독 때는 장비가 검사 문자를 전송하는지 확인합니다. |
+| 2D | QR 버전 1~10의 UTF-8 바이트와 L/M/Q/H, 정사각형 Data Matrix ECC200과 GS1 DataMatrix 10×10~44×44의 지원 문자 집합 |
+| GS1 | 지원 AI 문법, GTIN·SSCC·GLN 검사 숫자, 날짜, 필수 AI, FNC1과 필드 구분자. 업무별 필수 AI를 지정하면 구분자 유실로 필드가 합쳐진 경우를 탐지할 수 있습니다. 전체 GS1 구문 사전 및 모든 산업별 규칙을 구현한 범용 인증기는 아닙니다. |
+| 인쇄 | 프린터별 정수 도트, 여백, 사람이 읽는 문구의 높이, 안전한 바 폭 보정, 1비트 PNG와 SVG. GS1·한글 등은 승인된 도트맵으로 TPCL 또는 ZPL을 생성합니다. |
+| 입력 | 두 프레임의 일치 확인, HID 한글 입력기 복구, Web Serial 구분자 보존, 사진의 복수 코드 거부, 승인 라벨 형식과 원문 대조 |
+| 집계 | 첫 시도, 재시도, 중복 전송, 미판독, 오독, MES 저장 확인을 따로 기록합니다. `stratumKey`로 장비·작업조별 관측값을 분리할 수 있습니다. |
+
+## 0.2.0에서 달라진 점
+
+- 승인 시 자체 검증기와 [내장 ZXing-C++ 판독기](THIRD_PARTY_NOTICES.txt)가 보정 전 원본의 형식과 데이터 바이트를 확인합니다. WebAssembly를 사용할 수 없으면 승인을 중단합니다.
+- 잘못된 GS1 데이터를 일반 QR로 재승인하지 않습니다. 늦게 도착한 결과와 사라진 미리보기에는 인쇄 권한을 주지 않습니다.
+- 작업 번호와 물리적 트리거를 구분합니다. 처음 읽지 못하고 두 번째에 성공한 작업은 첫 시도 실패로 남습니다. 저장 성공은 MES의 명시적인 확인으로 집계합니다.
+- 기존 연동의 변경 사항과 실제 호출 예시는 [MES 연동 가이드](docs/mes-integration.md)에 있습니다.
+
+## 반복 가능한 시험
+
+```sh
+npm run verify
+```
+
+| 합성 이미지 | 원본 일치 | 손상 후 일치 | 미판독 | 오독 |
+| --- | ---: | ---: | ---: | ---: |
+| 0.1.0 기본 시험 | 30 / 90 | 326 / 1,170 | 844 | 0 |
+| 0.2.0 동일 시험 | 90 / 90 | 981 / 1,170 | 189 | 0 |
+| 0.2.0 확장 시험 | 96 / 96 | 1,091 / 1,248 | 157 | 0 |
+
+[시험 코드](scripts/benchmark-labels.mjs)는 두 버전의 기본 내장 판독 경로를 비교합니다. 외부 판독기를 연결하지 않은 0.1.0의 기본 경로는 Code 128 위주였습니다. 기본 시험은 세 형식에 2·3·4도트를 사용하고, 확장 시험은 여덟 형식에 다른 원문을 사용합니다. **합성 시험 수치는 현장 첫 판독률을 나타내지 않습니다.** [검증 방법과 잔여 한계](docs/verification.md)를 참고하세요.
+
+프린터의 헤드·리본·용지, 스캐너 설정, 초점과 조명은 현장에서 확인해야 합니다. 실물 등급은 [GS1 인쇄 품질 안내](https://support.gs1.org/support/solutions/articles/43000734152-how-can-i-measure-the-quality-of-my-printed-barcodes-)에 따라 해당 형식의 교정된 검증기로 측정합니다.
+
+## 프로젝트 자료
+
+- [연동 및 이전](docs/mes-integration.md) · [정적 점검 규칙 21개](docs/controls.md) · [표준과 계산식](docs/standards-and-math.md) · [참고 자료](docs/references.md)
+- [인쇄 전 검사 스킬](skills/barcode-bqa/SKILL.md) · [MES 소스 점검 스킬](skills/mes-barcode-audit/SKILL.md) · [카메라와 스캐너 스킬](skills/mes-camera-scan/SKILL.md)
+- [보안과 데이터 처리](SECURITY.md) · [프로젝트 라이선스](LICENSE) · [내장 판독기의 출처와 라이선스](THIRD_PARTY_NOTICES.txt)

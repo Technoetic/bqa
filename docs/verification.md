@@ -1,0 +1,51 @@
+# Verification and field acceptance
+
+## Reproduce a clean run
+
+Run `npm run verify` from a clean checkout using Node.js 22.16 or later. No package installation or network fetch is needed for this command. It checks the browser bundles, artifact pins and documentation, runs the Node tests, checks a fixed PNG corpus and executes two synthetic scan benchmarks. The CI workflow also audits the good and bad MES examples.
+
+| Command | Evidence |
+| --- | --- |
+| `node scripts/verify-labels.mjs` | 311 fixed requests, 296 expected approvals and 15 specified rejections. The verifier reads PNG chunks, CRCs, dot density, pixel polarity, bytes and kind. |
+| `node scripts/benchmark-labels.mjs --details` | 90 controls and 1,170 degraded images across Code 128, QR and Data Matrix. |
+| `node scripts/benchmark-labels.mjs --extended --details` | 96 controls and 1,248 degraded images across all eight formats. Includes check digits, Korean text, separator bytes and four QR ECC settings. |
+| `node scripts/barcode-bqa.mjs demo --out workbench.html` | Offline browser checks for approval, pitch selection, photo matching, scanner input and confidence bounds. |
+
+To independently parse the generated files, run the following in an isolated directory or with a new output directory. The optional Python checker was exercised with Pillow 12.3.0 and zxing-cpp 3.2.2. It uses the native Python binding and a separate PNG reader. The embedded WASM reader and that binding share the ZXing-C++ codebase. They provide separate execution paths but no independent algorithmic diversity. Each format also has its own in-project verifier.
+
+```sh
+node scripts/verify-labels.mjs --out bqa-corpus
+python -B scripts/verify-images.py bqa-corpus
+```
+
+The Python check validates all 296 XML documents, one 1-bit PNG per approval, bitmap hashes and one matching barcode per image. It computes Code 39 Mod43 separately for the 21 cases with a transmitted check character. The other 21 Code 39 cases have no check character. Eight 2-dot EAN-13 requests fall below the configured physical minimum, three GS1-128 requests exceed usable space and four unsupported non-ASCII Data Matrix requests are rejected. Rejected requests must leave no printable files.
+
+## Interpretation of the benchmark
+
+The baseline is `99f216ae0f295dfcf4db6653a4bdc32b4fa1bab1`. For comparison, copy the same `scripts/benchmark-labels.mjs` into a separate export of that revision and run it without `--check`. The baseline exits with code 2 because its built-in path misses the clean 2D controls. Its optional external reader is not connected. This comparison measures the default shipped software path. Running a separate reader on the PNGs is a different experiment.
+
+The standard fixture uses the same ten strings for each of three kinds at 2, 3 and 4 dots on a 70×50 mm profile. The 1,260 input images, including controls, were byte-identical across the two revisions. Each condition runs through `runVisionCascade` with a 200 ms dispatch budget and no supplied native detections. No expected payload is passed to the decoder. A match requires the symbology, the complete text and every original byte. An accepted different result counts as a misread. A rejected, ambiguous or timed-out result counts as a miss. Detailed reports identify the condition and error code.
+
+| Synthetic fixture | Exact clean | Exact degraded | Degraded misses | Misreads |
+| --- | ---: | ---: | ---: | ---: |
+| 0.1.0 standard | 30 / 90 | 326 / 1,170 | 844 | 0 |
+| 0.2.0 standard | 90 / 90 | 981 / 1,170 | 189 | 0 |
+| 0.2.0 extended | 96 / 96 | 1,091 / 1,248 | 157 | 0 |
+
+In the standard fixture, 60 misses came from spread and shrinkage, 56 from fractional scaling, 40 from intrusion into the quiet zone, 32 from partial occlusion and one from motion blur. Loss of a full bar, finder region or necessary contrast can defeat any recovery step. Avoid fractional rescaling before print. Keep objects outside the required margins. Select a physically suitable pitch and confirm it on the line.
+
+`--check` rejects a clean miss, any observed misread and drops below the recorded per-format match counts. Keep the fixtures stable and investigate changes before revising the limits. The 13 deterministic variants share parent images. They are regression cases and cannot serve as independent samples for a field success probability.
+
+## What to test on an actual line
+
+1. Print current and proposed labels on the same printer, resolution, media, ribbon, speed and darkness. Include the longest allowed strings and neighboring labels. Randomize the order. Use a test operation namespace and no production transactions.
+2. Count each physical trigger once. Capture the device's read indication, raw bytes and symbology where available, parsing, expected label and host commit acknowledgement. Retain trigger IDs for retries. Collect missing read signals from the device log or an observer.
+3. Group observations by printer, scanner, preset, shift and conditions. First-pass read rate is correct first attempts divided by all first attempts. Report optical misses, misreads, missing format evidence, false acceptance of deliberate wrong labels, retries and committed first attempts separately. Stop automatic issuance for an affected combination if a wrong label is accepted.
+4. Compute a one-sided 95% Clopper–Pearson lower bound on independent first attempts per condition. For example, 2,995 successes without failures support a 99.9% lower bound. Choose the production threshold for each process.
+5. Measure physical print quality on a calibrated instrument appropriate for the symbol. Use [GS1's print-quality guidance](https://support.gs1.org/support/solutions/articles/43000734152-how-can-i-measure-the-quality-of-my-printed-barcodes-). Record actual geometry, lighting, calibration and the instrument's grade. An absent field remains unknown. An instrument name supplied in JSON cannot independently establish calibration.
+
+## Implementation references
+
+- [GS1 syntax dictionary](https://github.com/gs1/gs1-syntax-dictionary) and [GS1 DataMatrix FNC1 guidance](https://support.gs1.org/support/solutions/articles/43000734429-does-datamatrix-require-the-use-of-the-function-1-character-) inform supported AI and separator handling.
+- The Toshiba B-FV series [barcode format command](https://business.toshiba.com/downloads/KB/f1Ulds/12666/B-FV4_IF_Spec_2nd.pdf#page=76) and [graphic data command](https://business.toshiba.com/downloads/KB/f1Ulds/12666/B-FV4_IF_Spec_2nd.pdf#page=174) describe the native and SG paths. [Zebra's ^GF reference](https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-gf.html) describes the ZPL graphic field. Tests unpack the graphic payloads and compare every pixel. Physical print jobs remain a separate acceptance step.
+- The [reader notices](../THIRD_PARTY_NOTICES.txt) pin the upstream versions and package integrity. To rebuild, unpack `zxing-wasm@3.1.9` into a temporary directory and pass its extracted `package` directory to `node scripts/vendor-reader.mjs <directory>`. The script checks the JS, WASM and license hashes, removes the remote fallback and writes `vendor/zxing-reader.mjs`. Run `npm run build:browser` and `npm run verify` after regeneration. Review third-party notices whenever upgrading the reader.

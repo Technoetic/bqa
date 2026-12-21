@@ -69,7 +69,7 @@ test("Clopper-Pearson exact binomial sample sizes match all 12 verified cells (c
 test("BarcodeTelemetryTracker computes all 8 KPIs and failure-layer counters accurately", () => {
   const tr = new BarcodeTelemetryTracker();
   for (let i = 0; i < 98; i++) {
-    tr.recordFirstAttempt({ outcome: "PASS", latencyMs: 5 + (i % 20), stratumKey: `P1|SHIFT${(i % 2) + 1}` });
+    tr.recordFirstAttempt({ outcome: "PASS", e2eCommitted: true, latencyMs: 5 + (i % 20), stratumKey: `P1|SHIFT${(i % 2) + 1}` });
   }
   tr.recordFirstAttempt({ outcome: "NO_READ", failureLayer: "OPTICAL_NO_READ", stratumKey: "P1|SHIFT1" });
   tr.recordFirstAttempt({ outcome: "PASS", e2eCommitted: false, rescanNeeded: true, latencyMs: 42, failureLayer: "API_COMMIT_FAIL", stratumKey: "P1|SHIFT2" });

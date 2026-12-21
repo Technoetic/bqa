@@ -1,6 +1,6 @@
-# Primary References (50 Verified Direct Sources)
+# Standards, manuals, research and software
 
-All architectural choices, standards bounds, and empirical parameters in `mes-barcode-bqa` trace to the following 50 direct primary sources.
+This bibliography lists the project's background references. [Verification](verification.md) describes the actual test conditions and links to the implementation sources used for 0.2.0. See [third-party notices](../THIRD_PARTY_NOTICES.txt) for the packaged reader.
 
 ## International Standards & GS1 Specifications
 1. **ISO/IEC JTC 1/SC 31 Catalogue** (ISO/IEC 15416:2025, 15415:2024, 15426-1:2006, 15426-2:2023, 15417:2007/Amd 1:2026, 16388:2023, 18004:2024, 16022:2024, 15438:2015, 29158:2025) — https://www.iso.org/committee/45332/x/catalogue/
@@ -53,7 +53,7 @@ All architectural choices, standards bounds, and empirical parameters in `mes-ba
 42. **BWIPP** (MIT / X-Consortium) — https://github.com/bwipp/postscriptbarcode
 43. **Zint** (BSD-3-Clause core / GPL-3.0+ CLI) — https://github.com/zint/zint
 44. **JsBarcode** (MIT) — https://github.com/lindell/JsBarcode
-45. **ZXing-C++ & zxing-wasm** (Apache-2.0) — https://github.com/zxing-cpp/zxing-cpp
+45. **ZXing-C++** ([Apache-2.0](https://github.com/zxing-cpp/zxing-cpp/tree/16f1d281f280700abb73ea14b16f6af197a98a09)) and **zxing-wasm** ([MIT](https://github.com/Sec-ant/zxing-wasm/tree/2c002980a06a7159f30965837ad8fe91ce060101))
 46. **ZXing (Java, Maintenance Mode)** (Apache-2.0) — https://github.com/zxing/zxing
 47. **ZBar** (LGPL-2.1+) — https://github.com/mchehab/zbar
 48. **libdmtx** (Simplified BSD) — https://github.com/dmtx/libdmtx
