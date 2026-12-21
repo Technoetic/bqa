@@ -1,0 +1,50 @@
+name: Verify MES Barcode BQA
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Tests, Browser Bundle Freshness, Parity & Static Controls (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Run full Node.js test suite
+        run: npm test
+
+      - name: Verify zero-dep browser bundle freshness
+        run: npm run check:browser
+
+      - name: Run doc-code parity and hygiene checks
+        run: npm run parity
+
+      - name: Audit clean MES fixture (must pass with 0 findings)
+        run: node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-finding --json
+
+      - name: Verify defective MES fixture triggers all 21 controls (B01-B21)
+        run: |
+          node -e '
+            import("./lib/audit/controls.mjs").then(({ auditProject, AUDIT_CONTROLS }) => {
+              const r = auditProject("examples/mes-sample-bad");
+              const missing = AUDIT_CONTROLS.map((c) => c.id).filter((id) => (r.byControl[id] || 0) < 1);
+              if (missing.length) { console.error("Missing controls:", missing); process.exit(1); }
+              console.log("Verified all 21/21 controls triggered on defective fixture:", r.findingsCount, "findings");
+            });
+          '
+
+      - name: Verify offline workbench demo generation
+        run: node scripts/barcode-bqa.mjs demo --out /tmp/bqa-workbench-ci.html

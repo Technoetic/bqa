@@ -1,0 +1,19 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "barcode-bqa",
+  "displayName": "MES Barcode BQA",
+  "version": "0.1.0",
+  "description": "Manufacturing MES 1D/2D barcode quality assurance and recognition plugin: ISO/IEC 15416:2025/15415:2024/15417/18004/16022 & GS1 R26.0 pre-print gate (1D + QR + Data Matrix ECC200), integer-dot alignment, TPCL/ZPL, 3-tier T-distance + 15-line angular fan vision cascade, Web Serial 0x1D + Korean IME scancode guard, 12 degradations, and 21 static MES audit controls.",
+  "author": {
+    "name": "Technoetic"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Technoetic/mes-barcode-bqa",
+  "repository": "https://github.com/Technoetic/mes-barcode-bqa",
+  "suggestedPrompts": [
+    "Audit this Web MES repository with barcode-bqa against all 21 barcode recognition and print controls (B01-B21).",
+    "Run a 6-gate pre-print BQA approval and 12-degradation stress test for a 70x30 mm 203 dpi Code 128 label and emit TOSHIBA B-FV4 TPCL.",
+    "Explain how to integrate the 3-tier T-distance camera cascade and Korean IME hardware scancode guard into our MES frontend."
+  ],
+  "logo": "assets/icon.png"
+}

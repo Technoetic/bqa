@@ -1,0 +1,15 @@
+{
+  "name": "barcode-bqa-local",
+  "description": "MES Barcode BQA — ISO/IEC & GS1 R26.0 pre-print gate, 3-tier T-distance camera cascade, Web Serial 0x1D + Korean IME scancode guard, TPCL/ZPL, and 21 static MES audit controls.",
+  "owner": {
+    "name": "Technoetic"
+  },
+  "plugins": [
+    {
+      "name": "barcode-bqa",
+      "source": "./",
+      "description": "Manufacturing MES 1D/2D barcode quality assurance and recognition plugin (zero external runtime dependencies).",
+      "version": "0.1.0"
+    }
+  ]
+}

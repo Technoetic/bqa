@@ -1,0 +1,61 @@
+# Primary References (50 Verified Direct Sources)
+
+All architectural choices, standards bounds, and empirical parameters in `mes-barcode-bqa` trace to the following 50 direct primary sources.
+
+## International Standards & GS1 Specifications
+1. **ISO/IEC JTC 1/SC 31 Catalogue** (ISO/IEC 15416:2025, 15415:2024, 15426-1:2006, 15426-2:2023, 15417:2007/Amd 1:2026, 16388:2023, 18004:2024, 16022:2024, 15438:2015, 29158:2025) — https://www.iso.org/committee/45332/x/catalogue/
+2. **ISO/IEC 24458:2022** (*Bar code printer and bar code reader performance testing specifications*) — https://www.iso.org/standard/78819.html
+3. **ISO/IEC 29158:2025 Public Sample** (2nd ed., 2025-03) — https://cdn.standards.iteh.ai/samples/87123/95e7f4c6516b436685501fe759e0b8be/ISO-IEC-29158-2025.pdf
+4. **GS1 General Specifications Release 26.0** (2026-01; §§1.4.2, 2, 3, 5.12.3 SST, 7.8 Table 7-6) — https://ref.gs1.org/standards/genspecs/
+5. **GS1 1D Barcode Verification Guideline** — https://ref.gs1.org/guidelines/barcode-verification/1D/
+6. **GS1 2D Barcode Verification Guideline** — https://ref.gs1.org/guidelines/barcode-verification/2D/
+7. **GS1 GSCN-23-112** (*Magnification Factors / X-Dimension & Printer Dot Tables*) — https://www.gs1.org/docs/barcodes/GSCN-23-112-MagFactor.pdf
+8. **GS1 Korea**, *Application Identifier (AI) Guide* — https://www.gs1kr.org/front/service/File/%EC%9D%91%EC%9A%A9%EC%8B%9D%EB%B3%84%EC%9E%90(AI)%20%ED%99%9C%EC%9A%A9%20%EA%B0%80%EC%9D%B4%EB%93%9C.pdf
+
+## Printer, Scanner & Verifier Manufacturer Documentation
+9. **Toshiba Tec**, *B-FV4 Series Specifications & External Equipment Interface Specification* (8 / 11.8 dpmm, 108 / 105.7 mm, TPCL) — https://www.toshibatec.com/products_overseas/bar_code/b-fv4/
+10. **Keyence (2025)**, *1D Barcode Verification: ISO/IEC 15416 Grading Guide* — https://www.keyence.com/resources/barcode-2d-code-verification-guide_689418001.jsp
+11. **Keyence (2025)**, *2D Code & DPM Verification: ISO/IEC 15415 / 29158 Guide* — https://www.keyence.com/resources/barcode-2d-code-verification-guide_689418002.jsp
+12. **REA JET (2025)**, *ISO/IEC 15415 & 15416: Updates for Greater Precision & Stability* — https://www.rea-jet.co.uk/iso-iec-15415-15416-updates-for-greater-precision-and-stability/
+13. **Cognex**, *PowerGrid Whitepaper & Modular Vision Tunnels* — https://www.cognex.com/en/tools-and-resources/whitepapers/powergrid-white-paper
+14. **Cognex Documentation**, *ISO/IEC 15416 & ISO/IEC 15415 Verifier Grading Parameters* — https://docs.cognex.com/is_651/web/EN/ise/Content/Reference/iso-iec-15416.htm
+15. **Keyence Korea (2025)**, *AI Code Reader SR-X Series* — https://www.keyence.co.kr/products/barcode/barcode-readers/sr-x/
+16. **Zebra Technologies**, *PRZM Intelligent Imaging Platform & SE4850* — https://www.zebra.com/ap/en/software/scanner-software/przm-intelligent-imaging-platform.html
+17. **Honeywell Automation**, *SwiftDecoder Datasheet* — https://automation.honeywell.com/content/dam/honeywell-edam/sps/siot/en-us/campaigns/swiftdecoder/documents/sps-ast-swiftdecoder-datasheet.pdf
+18. **MVTec Software (2024)**, *HALCON Solution Guide II-C: 2D Data Codes* — https://www.mvtec.com/fileadmin/Redaktion/mvtec.com/products/halcon/documentation/solution_guide/solution_guide_ii_c_2d_data_codes.pdf
+19. **Dynamsoft (2026-11)**, *Python Barcode Library Benchmark (ZXing-C++ vs PyZBar vs Dynamsoft)* — https://www.dynamsoft.com/codepool/python-zxing-zbar-barcode.html
+20. **Scandit**, *SparkScan & Linux SDK Developer Documentation* — https://www.scandit.com/products/sparkscan/
+21. **Technical Disclosure Commons (2026-12)**, *Learned Exposure and Per-Emitter Illumination Control for Image-Based Barcode Readers* — https://www.tdcommons.org/cgi/viewcontent.cgi?article=15401&context=dpubs_series
+
+## Academic Papers & Empirical Benchmarks
+22. **MDPI Sensors (2022, 22(19):7230)**, *Performance of QR Code Detectors near Nyquist Limits* — https://www.mdpi.com/1424-8220/22/19/7230
+23. **Vezzali et al. (EAAI, 2025)**, *BarBeR: State-of-the-art review and benchmarking of barcode localization* — https://iris.unimore.it/retrieve/handle/11380/1372451/747770/1-s2.0-S0952197625002593-main.pdf
+24. **Zeng et al. (arXiv:2610.34788v2, 2026)**, *Decoding Motion-Blurred QR Codes: Motion-Parameter Error Tolerance and Model-Based Recovery* — https://arxiv.org/html/2610.34788v2
+25. **ACM (2024)**, *BARGAIN: A Super-Resolution Technique to Gain High-Resolution Images for Barcodes* — https://dl.acm.org/doi/10.1145/3632410.3632461
+26. **ETRI Journal (2025)**, *UP-Net: A multi-head architecture for reading and efficiently segmenting distorted QR codes* — https://onlinelibrary.wiley.com/doi/full/10.4218/etrij.2023-0540
+27. **PMC12192636 (2025)**, *Reconstructing unreadable QR codes: a deep learning based super-resolution approach* — https://pmc.ncbi.nlm.nih.gov/articles/PMC12192636/
+28. **limousyf (2025–2026)**, *Reconstructing Blurred Barcodes with Generative Models (14 Architectures & Blur Gate)* — https://medium.com/@limousyf/reconstructing-blurred-barcodes-with-generative-models-what-14-architectures-and-a-pile-of-07caa72734fb
+29. **ResearchSquare Preprint (2025)**, *A distorted QR code correction method based on heatmap regression and TPS* — https://assets-eu.researchsquare.com/files/rs-7398424/v1_covered_62691f16-fb05-48cc-b2f8-408893e032e0.pdf
+30. **Tekin & Coughlan (PMC2859730, 2009)**, *A Bayesian Algorithm for Reading 1D Barcodes* — https://pmc.ncbi.nlm.nih.gov/articles/PMC2859730/
+31. **Simsekli & Birdal (ICASSP, 2015)**, *A Unified Probabilistic Framework for Robust Decoding of Linear Barcodes (H-HMM)* — https://www.di.ens.fr/umut.simsekli/resources/icassp2015_simsekli_birdal.pdf
+32. **Computer Optics (2025, Vol. 49(6))**, *Improving Data Matrix mobile recognition via fast Hough transform and cascaded grid extractors* — https://computeroptics.ru/KO/PDF/KO49-6/490635.pdf
+33. **Applied Sciences (MDPI, 2022, 12(5):2291)**, *Data Extraction Method for Industrial Data Matrix Codes Based on Relative Polarity CNN* — https://www.mdpi.com/2076-3417/12/5/2291
+34. **Svarnovics (Univ. of Twente, 2021)**, *DataMatrix Barcode Read Rate Improvement Using Image Restoration* — https://essay.utwente.nl/fileshare/file/88947/Svarnovics_MA_EEMCS.pdf
+35. **Clinical Chemistry (2009)**, *Patient Misidentifications Caused by Errors in Standard Bar Code Technology* — https://www.researchgate.net/publication/45629690_Patient_Misidentifications_Caused_by_Errors_in_Standard_Bar_Code_Technology
+36. **Fales (JBMS, Vol. 6(3))**, *Reed-Solomon Based Bar Code Character Substitution Rates* — https://pubs.sciepub.com/jbms/6/3/1/index.html
+37. **comcomponent.com**, *QR Code Error Correction and Validating the Value (ISO/IEC 18004 Reserve Codewords p)* — https://comcomponent.com/en/blog/qr-decoded-value-validation/
+38. **Wu (IEEE Trans. Comm., 2012)**, *Fast Chase Decoding Algorithms and Architectures for Reed-Solomon Codes* — https://www.researchgate.net/publication/224257638_Fast_Chase_Decoding_Algorithms_and_Architectures_for_Reed-Solomon_Codes
+39. **ARM64 NEON 4-bit Split-Table GF(2^8) Benchmark** — https://gist.github.com/coad1024-cmd/d2c65b043dac6692ce2935d1d2d9b191
+40. **Shiny Controls (v2)**, *Long-Range Barcode Scanning Pipeline (Structure Tensor, 15-Line Fan, AutoZoom)* — https://github.com/shinyorg/controls/blob/v2/docs/controls/long-range-barcode.md
+
+## Open-Source Libraries
+41. **bwip-js** (MIT) — https://github.com/metafloor/bwip-js
+42. **BWIPP** (MIT / X-Consortium) — https://github.com/bwipp/postscriptbarcode
+43. **Zint** (BSD-3-Clause core / GPL-3.0+ CLI) — https://github.com/zint/zint
+44. **JsBarcode** (MIT) — https://github.com/lindell/JsBarcode
+45. **ZXing-C++ & zxing-wasm** (Apache-2.0) — https://github.com/zxing-cpp/zxing-cpp
+46. **ZXing (Java, Maintenance Mode)** (Apache-2.0) — https://github.com/zxing/zxing
+47. **ZBar** (LGPL-2.1+) — https://github.com/mchehab/zbar
+48. **libdmtx** (Simplified BSD) — https://github.com/dmtx/libdmtx
+49. **OpenCV & WeChatQRCode** (Apache-2.0) — https://github.com/opencv/opencv
+50. **BoofCV** (Apache-2.0) — https://boofcv.org/index.php?title=Performance:QrCode

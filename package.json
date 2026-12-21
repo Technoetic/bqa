@@ -1,0 +1,49 @@
+{
+  "name": "mes-barcode-bqa",
+  "version": "0.1.0",
+  "description": "Manufacturing MES 1D/2D Barcode Quality Assurance & Recognition Plugin — ISO/IEC 15416/15415/15417/18004/16022/29158 & GS1 R26.0 pre-print gate (all 1D + QR + Data Matrix ECC200), integer-dot alignment, 1-bit PNG/SVG, TPCL/ZPL, 3-tier T-distance + 15-line angular fan vision cascade, Web Serial 0x1D + Korean IME scancode guard, 12 degradations, 21 static MES audit controls, loopback BQA HTTP server, and zero-dependency browser bundle.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "exports": {
+    ".": "./lib/core/index.mjs",
+    "./browser": "./lib/browser/mes-plugin.mjs",
+    "./audit": "./lib/audit/controls.mjs",
+    "./server": "./lib/server/bqa-server.mjs"
+  },
+  "bin": {
+    "barcode-bqa": "./scripts/barcode-bqa.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build:browser": "node lib/browser/build-bundle.mjs",
+    "check:browser": "node lib/browser/build-bundle.mjs --check",
+    "parity": "node scripts/check-doc-parity.mjs",
+    "bqa": "node scripts/barcode-bqa.mjs"
+  },
+  "keywords": [
+    "barcode",
+    "mes",
+    "bqa",
+    "gs1",
+    "code128",
+    "tpcl",
+    "zpl",
+    "iso-15416",
+    "iso-15415",
+    "iso-29158",
+    "t-distance",
+    "web-serial",
+    "korean-ime",
+    "manufacturing",
+    "traceability"
+  ],
+  "author": "Technoetic",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Technoetic/mes-barcode-bqa.git"
+  },
+  "homepage": "https://github.com/Technoetic/mes-barcode-bqa"
+}
