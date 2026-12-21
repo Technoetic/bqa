@@ -4414,13 +4414,14 @@ async function readOfflineFrame({
       width < 1 || height < 1 || width * height > 4_000_000 || gray.length !== width*height) {
     throw new Error("INVALID_DECODE_INPUT");
   }
-  const names = formats == null ? Object.keys(READER_FORMATS) : formats.map(normalizeBarcodeKind);
-  const allowed = [...new Set(names.map(k => READER_FORMATS[k]).filter(Boolean))];
-  if (allowed.length === 0) return null;
+  // Detect the complete set before applying the caller's acceptance list.
+  // Otherwise a format filter could make an adjacent label disappear.
+  if (formats != null && !formats.some(k => READER_FORMATS[normalizeBarcodeKind(k)])) return null;
+  const detectable = [...new Set(Object.values(READER_FORMATS))];
   await prepareOfflineReader();
   const read = await readerReady;
   const detections = await read({data:toReaderPixels(gray, invertLuminance),width,height},{
-    formats:allowed, textMode:"Plain", maxNumberOfSymbols:8, tryHarder:true, tryRotate:true,
+    formats:detectable, textMode:"Plain", maxNumberOfSymbols:8, tryHarder:true, tryRotate:true,
     tryInvert:true, tryCode39ExtendedMode:false, returnErrors:false,
   });
   const hits = detections.filter(hit => {
@@ -4743,7 +4744,7 @@ function detectSideBySideCollision(edges, firstHit, allowReverse) {
   const rightStart = edges.findIndex((x, idx) => idx % 2 === 0 && x >= firstHit.x1 + minGap);
   if (rightStart >= 0) {
     const rightHit = decodeCode128EdgesTDistance(edges.slice(rightStart), { allowReverse });
-    if (rightHit && rightHit.text !== firstHit.text) return true;
+    if (rightHit) return true;
   }
   // Check edges strictly to the left of firstHit.x0
   let leftEnd = -1;
@@ -4755,7 +4756,7 @@ function detectSideBySideCollision(edges, firstHit, allowReverse) {
   }
   if (leftEnd >= 20) {
     const leftHit = decodeCode128EdgesTDistance(edges.slice(0, leftEnd), { allowReverse });
-    if (leftHit && leftHit.text !== firstHit.text) return true;
+    if (leftHit) return true;
   }
   return false;
 }
@@ -5039,11 +5040,40 @@ async function runVisionCascade({
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
   const elapsed = () => (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
 
-  if (gray && (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 ||
+  if (gray && (!(gray instanceof Uint8Array || gray instanceof Uint8ClampedArray) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 ||
       height < 1 || width * height > 4_000_000 || gray.length !== width * height)) {
     return {ok:false, code:"INVALID_DECODE_INPUT", tier:0};
   }
   const allowed = hit => hit && (hit.ambiguous || formatAllowed(hit.kind, formats));
+  const whole = readerFrame ?? (gray ? {gray, width, height} : null);
+  // An early Code 128 or native hit says nothing about a second, different
+  // symbology in the same frame. Check the original capture, without repair
+  // or a format filter, before letting that hit enter the consensus gate.
+  async function finishCandidate(candidate) {
+    const finish = hit => ({...hit, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))});
+    if (!candidate.ok || !whole || !useOfflineReader) return finish(candidate);
+    let other;
+    try {
+      other = await decodeOfflineBarcode({...whole, invertLuminance, aimLine, code39Mod43,
+        formats:null, recover:false});
+    } catch (err) {
+      return finish({ok:false, code:"OFFLINE_READER_ERROR", tier:3, detail:err.message});
+    }
+    if (!other) return finish(candidate);
+    if (!other.ok) return finish({...other,tier:3});
+    const sameBytes = candidate.bytes.length === other.bytes.length &&
+      candidate.bytes.every((value,i) => value === other.bytes[i]);
+    if (sameBytes && candidate.text === other.text) {
+      if (candidate.kind === other.kind) return finish(candidate);
+      // A browser can omit the leading GS1 identifier. Keep the stronger
+      // identification only when its entire body matches the native hit.
+      if (candidate.decoder === "native-barcode-detector" &&
+          formatAllowed(other.kind,[candidate.kind]) && formatAllowed(other.kind,formats)) {
+        return finish({...other,tier:3});
+      }
+    }
+    return finish({ok:false, ambiguous:true, code:"AMBIGUOUS_MULTI_BARCODE", tier:3});
+  }
   // Compute blur metrics early for telemetry and Tier-3 Blur Gate
   const blurMetrics = gray ? computeBlurMetrics(gray, width, height) : null;
 
@@ -5051,7 +5081,7 @@ async function runVisionCascade({
   if (nativeDetections && nativeFrame) {
     const nat = selectSingleAimLineBarcode(nativeDetections, nativeFrame);
     const hit = nat?.ambiguous ? nat : nat && normalizeReaderHit(nat, {formats, code39Mod43});
-    if (hit) return { ...hit, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+    if (hit) return finishCandidate(hit);
   }
 
   // Tier 1b: Fast horizontal multi-row subpixel T-distance consensus
@@ -5062,7 +5092,7 @@ async function runVisionCascade({
       localNormalizeFallback: false,
     });
     if (allowed(t1)) {
-      return { ...t1, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+      return finishCandidate(t1);
     }
 
     // Tier 2: Local-contrast rescue + 15-line angular fan (-14..+14 deg)
@@ -5074,7 +5104,7 @@ async function runVisionCascade({
         rowFractions: [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.15, 0.85],
       });
       if (allowed(t2Norm)) {
-        return { ...t2Norm, tier: 2, decoder: "bqa-local-contrast-tier2", blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+        return finishCandidate({...t2Norm, tier:2, decoder:"bqa-local-contrast-tier2"});
       }
     }
     if (elapsed() < budgetMs) {
@@ -5083,15 +5113,14 @@ async function runVisionCascade({
         minAgreement,
       });
       if (allowed(t2Fan)) {
-        return { ...t2Fan, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+        return finishCandidate(t2Fan);
       }
     }
   }
 
   // A compact linear scan strip omits the top/bottom of a matrix code.
   // Use the full captured ROI for WASM. Never read a second video frame.
-  if (tier3Decoder == null && useOfflineReader && (readerFrame || gray)) {
-    const whole = readerFrame ?? {gray, width, height};
+  if (tier3Decoder == null && useOfflineReader && whole) {
     if (elapsed() >= budgetMs) return {ok:false, code:"TIER3_TIMEOUT", tier:3, blurMetrics, elapsedMs:elapsed()};
     try {
       // Initial WASM compilation is a one-off startup cost. Call
@@ -5122,18 +5151,18 @@ async function runVisionCascade({
       return { ok: false, ambiguous: false, code: `TIER3_ERROR:${res.error}`, tier: 3, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
     }
     if (res?.ambiguous) return {ok:false, ambiguous:true, code:"AMBIGUOUS_MULTI_BARCODE",tier:3, blurMetrics,elapsedMs:elapsed()};
-    if (res && !res.timedOut && res.ok !== false && res.text) {
-      return {
-        ok: true,
-        ambiguous: false,
-        tier: 3,
-        kind: res.kind ?? "UNKNOWN",
-        text: res.text,
-        bytes: res.bytes ?? new TextEncoder().encode(res.text),
-        decoder: res.decoder ?? "tier3-custom",
-        blurMetrics,
-        elapsedMs: Number(elapsed().toFixed(2)),
-      };
+    if (res && !res.timedOut && res.ok !== false && typeof res.text === "string" && res.text) {
+      const bytes = new TextEncoder().encode(res.text);
+      if ((res.bytes != null && (res.bytes.length !== bytes.length ||
+          !bytes.every((b,i) => b === res.bytes[i]))) ||
+          new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes) !== res.text) {
+        return {ok:false, code:"DECODE_BYTES_MISMATCH", tier:3, blurMetrics, elapsedMs:elapsed()};
+      }
+      const hit = normalizeReaderHit({ok:true, ambiguous:false, kind:res.kind ?? "UNKNOWN",
+        text:res.text, bytes, symbologyIdentifier:res.symbologyIdentifier,
+        decoder:res.decoder ?? "tier3-custom"}, {formats, code39Mod43});
+      if (!hit) return {ok:false, code:"FORMAT_NOT_ALLOWED", tier:3, blurMetrics, elapsedMs:elapsed()};
+      return {...hit, tier:3, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))};
     }
     if (res?.timedOut) {
       return { ok: false, ambiguous: false, code: "TIER3_TIMEOUT", tier: 3, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };

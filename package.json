@@ -24,7 +24,8 @@
     "bqa": "node scripts/barcode-bqa.mjs",
     "benchmark": "node scripts/benchmark-labels.mjs",
     "verify:labels": "node scripts/verify-labels.mjs",
-    "verify": "npm run check:browser && npm run parity && npm test && npm run verify:labels && node scripts/benchmark-labels.mjs --check && node scripts/benchmark-labels.mjs --extended --check"
+    "verify:camera": "node scripts/verify-camera.mjs",
+    "verify": "npm run check:browser && npm run parity && npm test && npm run verify:labels && npm run verify:camera && node scripts/benchmark-labels.mjs --check && node scripts/benchmark-labels.mjs --extended --check"
   },
   "keywords": [
     "barcode",

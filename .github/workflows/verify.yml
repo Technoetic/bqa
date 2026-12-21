@@ -52,6 +52,7 @@ jobs:
       - name: Verify PNG pixels, label decisions and scan quality
         run: |
           npm run verify:labels
+          npm run verify:camera
           node scripts/benchmark-labels.mjs --check
           node scripts/benchmark-labels.mjs --extended --check
 

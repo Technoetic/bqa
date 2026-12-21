@@ -73,6 +73,10 @@ const result = await bqa.readBarcodePhoto(selectedFile, {approval});
 
 Take `presentedFrames` from `requestVideoFrameCallback` or pass the video timestamp. Require two distinct frames. Passing the same ID twice cannot confirm a read. Without frame IDs the consensus gate uses a minimum time gap. A frame with several eligible codes resets the candidate. The fast linear reader inspects a central strip, and the matrix reader uses the visible image from that same capture. Keep one label inside the aim area.
 
+By default, a native or fast linear hit is cross-checked on the unmodified frame before consensus. A second detected symbol crossing the aim line blocks the read, even when both labels encode the same value or the second format is outside the acceptance list. A format filter controls which values may be accepted. It does not hide neighboring symbols from the offline reader. If a reader cannot detect a damaged neighbor there is no evidence of that neighbor. Never use this check to justify a crowded aim area. Disabling the offline reader also disables this cross-format check.
+
+A custom tier 3 decoder must report multiple detections as `{ambiguous:true}`. Supply `kind` and UTF-8 `text`. Optional raw `bytes` must match the text, and the host applies the configured format allowlist and checksum policy. Report a Code 39 check character as transmitted when Mod43 is enabled.
+
 Use one controller per active approval. Call `reset()` before the next operation or when closing the modal. A callback already executing in the host can still commit, so keep server-side operation keys. Call `camera.recordNoRead()` only for a real failed trigger or the end of a defined acquisition window. Empty video frames do not represent physical attempts. Set `telemetry:null` if an external system counts operations.
 
 `readBarcodePhoto` reads a local PNG, JPEG or WebP up to 16 MiB. It rejects images above 48 megapixels and limits the working image to 4 megapixels. A matched result has `verified:true`. Missing, conflicting or multiple reads do not authorize a transaction. No image upload is needed.

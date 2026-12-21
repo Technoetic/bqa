@@ -150,3 +150,61 @@ test("DOM scan guard validates LOT + serial and never submits a partially saniti
   assert.equal(got.length,1);
   off();assert.equal(Object.keys(events).length,0);
 });
+
+async function sideBySide(first, second) {
+  const a=await fixture(...first,{moduleDots:4});
+  const b=await fixture(...second,{moduleDots:4});
+  const width=a.width+b.width+38, height=Math.max(a.height,b.height)+20;
+  const gray=new Uint8Array(width*height);
+  for (const [img,x] of [[a,10],[b,a.width+28]]) {
+    const top=Math.floor((height-img.height)/2);
+    for (let y=0;y<img.height;y++) {
+      gray.set(img.gray.subarray(y*img.width,(y+1)*img.width), width*(top+y)+x);
+    }
+  }
+  return {gray,width,height,aimLine:true,budgetMs:500};
+}
+
+test("a linear hit cannot hide an identical label or a neighboring matrix on the aim line",async()=>{
+  const first=["CODE128","ONE"];
+  for (const second of [first,["CODE128","TWO"],["CODE39","TWO"],["QR","TWO"],["DATAMATRIX","TWO"]]) {
+    for (const args of [[first,second],[second,first]]) {
+      const frame=await sideBySide(...args);
+      for (const formats of [null,["code_128"]]) {
+        const hit=await runVisionCascade({...frame,formats});
+        assert.equal(hit.ok,false,JSON.stringify({args,formats}));
+        assert.equal(hit.code,"AMBIGUOUS_MULTI_BARCODE");
+        assert.equal(hit.ambiguous,true);
+      }
+    }
+  }
+  const matrices=await sideBySide(["QR","ONE"],["DATAMATRIX","TWO"]);
+  assert.equal((await runVisionCascade({...matrices,formats:["qr_code"]})).ambiguous,true);
+});
+
+test("a native detection must agree with the full capture, even if its central strip contains one code",async()=>{
+  const frame=await sideBySide(["CODE128","ONE"],["QR","TWO"]);
+  const linear=await fixture("CODE128","ONE");
+  const native={format:"code_128",rawValue:"ONE",boundingBox:{x:8,y:4,
+    width:linear.width-16,height:linear.height-8}};
+  const scan=(rawValue,readerFrame)=>runVisionCascade({...linear,readerFrame,aimLine:true,
+    nativeDetections:[{...native,rawValue}],nativeFrame:{x:0,y:0,w:linear.width,h:linear.height}});
+  assert.equal((await scan("ONE",linear)).ok,true);
+  assert.equal((await scan("ONE",frame)).ambiguous,true);
+  assert.equal((await scan("OTHER",linear)).ambiguous,true);
+  assert.equal((await runVisionCascade({...linear,readerFrame:frame,aimLine:true})).ambiguous,true);
+  assert.equal((await runVisionCascade({...linear,gray:Array.from(linear.gray)})).code,"INVALID_DECODE_INPUT");
+});
+
+test("external decoder results obey the same format, byte and check character constraints",async()=>{
+  const decode=(hit,settings={})=>runVisionCascade({tier3Decoder:()=>hit,budgetMs:500,...settings});
+  const good={kind:"qr_code",text:"LOT-1",bytes:Buffer.from("LOT-1")};
+  assert.equal((await decode(good,{formats:["QR"]})).kind,"QR");
+  assert.equal((await decode(good,{formats:["DATAMATRIX"]})).code,"FORMAT_NOT_ALLOWED");
+  assert.equal((await decode({...good,bytes:[1,2,3]})).code,"DECODE_BYTES_MISMATCH");
+  assert.equal((await decode({kind:"CODE39",text:"LOT-11"},{code39Mod43:true})).code,
+    "CODE39_CHECKSUM_MISMATCH");
+  assert.equal((await decode({kind:"EAN13",text:"1234"})).code,"RETAIL_CHECKSUM_MISMATCH");
+  assert.equal((await decode({kind:"CODE128",text:"0109506000134352",symbologyIdentifier:"]C1"})).kind,
+    "GS1_128");
+});

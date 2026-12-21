@@ -2,11 +2,12 @@
 
 ## Reproduce a clean run
 
-Run `npm run verify` from a clean checkout using Node.js 22.16 or later. No package installation or network fetch is needed for this command. It checks the browser bundles, artifact pins and documentation, runs the Node tests, checks a fixed PNG corpus and executes two synthetic scan benchmarks. The CI workflow also audits the good and bad MES examples.
+Run `npm run verify` from a clean checkout using Node.js 22.16 or later. No package installation or network fetch is needed for this command. It checks the browser bundles, artifact pins and documentation, runs the Node tests, checks a fixed PNG corpus, tests camera scenes and executes two synthetic scan benchmarks. The CI workflow also audits the good and bad MES examples.
 
 | Command | Evidence |
 | --- | --- |
 | `node scripts/verify-labels.mjs` | 311 fixed requests, 296 expected approvals and 15 specified rejections. The verifier reads PNG chunks, CRCs, dot density, pixel polarity, bytes and kind. |
+| `node scripts/verify-camera.mjs --details` | 32 single-symbol and eight two-symbol 1280×720 frames. Includes identical Code 128 labels, neighboring QR, Data Matrix and Code 39, in both orders. |
 | `node scripts/benchmark-labels.mjs --details` | 90 controls and 1,170 degraded images across Code 128, QR and Data Matrix. |
 | `node scripts/benchmark-labels.mjs --extended --details` | 96 controls and 1,248 degraded images across all eight formats. Includes check digits, Korean text, separator bytes and four QR ECC settings. |
 | `node scripts/barcode-bqa.mjs demo --out workbench.html` | Offline browser checks for approval, pitch selection, photo matching, scanner input and confidence bounds. |
@@ -35,6 +36,8 @@ The standard fixture uses the same ten strings for each of three kinds at 2, 3 a
 In the standard fixture, 60 misses came from spread and shrinkage, 56 from fractional scaling, 40 from intrusion into the quiet zone, 32 from partial occlusion and one from motion blur. Loss of a full bar, finder region or necessary contrast can defeat any recovery step. Avoid fractional rescaling before print. Keep objects outside the required margins. Select a physically suitable pitch and confirm it on the line.
 
 `--check` rejects a clean miss, any observed misread and drops below the recorded per-format match counts. Keep the fixtures stable and investigate changes before revising the limits. The 13 deterministic variants share parent images. They are regression cases and cannot serve as independent samples for a field success probability.
+
+The separate camera check supplies the same center strip and full grayscale buffer as the camera adapter. The clean poses are upright and rotated 90 degrees. The tilted poses combine non-integer scaling, a horizontal offset, a brightness gradient and seeded noise. The decoder receives no reference bytes or expected format. Each single code must match in kind, text and bytes. An ordinary miss in a two-code scene fails the test because ambiguity must be explicit. The 500 ms test budget accommodates CI machines and is not a camera latency target. Browser access, autofocus, rolling shutter and real sensor behavior still need device testing.
 
 ## What to test on an actual line
 
