@@ -1,4 +1,4 @@
-# MES Barcode BQA
+# BQA
 
 <div align="center">
   <a href="package.json"><img src="docs/art/badge-release.svg" alt="Source version"></a>
@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="docs/art/badge-license.svg" alt="MIT"></a>
 </div>
 
-![MES Barcode BQA](docs/art/hero.svg)
+![BQA](docs/art/hero.svg)
 
 MES에서 **라벨을 인쇄하기 전에 원문과 바코드가 일치하는지 검사하고, 스캐너가 처음에 읽지 못한 이유를 추적**합니다. 반복 스캔이 발생하면 원본 생성, 인쇄 상태, 판독, 입력, MES 저장을 나눠 확인할 수 있습니다.
 

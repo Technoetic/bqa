@@ -6,11 +6,11 @@
     "name": "Technoetic"
   },
   "license": "MIT",
-  "repository": "https://github.com/Technoetic/mes-barcode-bqa",
-  "homepage": "https://github.com/Technoetic/mes-barcode-bqa",
+  "repository": "https://github.com/Technoetic/bqa",
+  "homepage": "https://github.com/Technoetic/bqa",
   "skills": "./skills/",
   "interface": {
-    "displayName": "MES Barcode BQA",
+    "displayName": "BQA",
     "shortDescription": "Offline label approval, camera and photo matching, 13 stress tests and 21 MES controls.",
     "developerName": "Technoetic",
     "category": "Coding",
@@ -21,7 +21,7 @@
     "defaultPrompt": [
       "Audit this Web MES repository with barcode-bqa against all 21 barcode controls (B01-B21).",
       "Run a 6-gate pre-print BQA approval and 13-case stress test for a 70x30 mm label.",
-      "Generate an offline MES Barcode BQA interactive HTML workbench."
+      "Generate an offline BQA interactive HTML workbench."
     ],
     "composerIcon": "./assets/icon.png",
     "logo": "./assets/icon.png",
