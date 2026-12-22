@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * MES Barcode BQA CLI (`barcode-bqa`).
+ * BarcodeQA CLI (`barcode-bqa`).
  * Embedded offline reader (Node.js >= 22.16.0).
  *
  * Subcommands:
  *   check     Audit a Web MES codebase against 21 deterministic barcode controls (B01-B21)
- *   approve   Run 6-gate pre-print BQA approval + optional 13-case stress profile & SVG/PNG
+ *   approve   Run 6-gate pre-print BarcodeQA approval + optional 13-case stress profile & SVG/PNG
  *   validate  Validate a payload/printer/label/SST combination & integer-dot candidates
  *   tpcl      Create an approved TPCL packet (native or SG)
  *   zpl       Create an approved ZPL packet (native or ^GF)
@@ -69,7 +69,7 @@ function unescapeControl(s) {
 }
 
 function printHelp() {
-  console.log(`MES Barcode BQA CLI v${BQA_ENGINE_VERSION}
+  console.log(`BarcodeQA CLI v${BQA_ENGINE_VERSION}
 
 Usage: barcode-bqa <command> [options]
 
@@ -129,7 +129,7 @@ async function main() {
     if (asJson) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`MES Barcode BQA Static Audit (${report.controlsTotal} controls)`);
+      console.log(`BarcodeQA Static Audit (${report.controlsTotal} controls)`);
       console.log(`Root: ${report.root}`);
       console.log(`Scanned: ${report.scannedFiles} files (${report.scannedBytes} B), Skipped: ${report.skippedCount}`);
       console.log(`Findings: ${report.findingsCount} (P0: ${report.bySeverity.P0}, P1: ${report.bySeverity.P1}, P2: ${report.bySeverity.P2}), Hidden Unicode: ${report.unicodeFindings.length}`);

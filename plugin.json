@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "barcode-bqa",
-  "displayName": "BQA",
+  "displayName": "BarcodeQA",
   "version": "0.2.1",
   "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls.",
   "author": {
@@ -12,7 +12,7 @@
   "repository": "https://github.com/Technoetic/bqa",
   "suggestedPrompts": [
     "Audit this Web MES repository with barcode-bqa against all 21 barcode recognition and print controls (B01-B21).",
-    "Run a 6-gate pre-print BQA approval and 13-case stress test for a 70x30 mm 203 dpi Code 128 label and emit TOSHIBA B-FV4 TPCL.",
+    "Run a 6-gate pre-print BarcodeQA approval and 13-case stress test for a 70x30 mm 203 dpi Code 128 label and emit TOSHIBA B-FV4 TPCL.",
     "Explain how to integrate the 3-tier T-distance camera cascade and Korean IME hardware scancode guard into our MES frontend."
   ],
   "logo": "assets/icon.png"

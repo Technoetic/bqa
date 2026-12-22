@@ -3,7 +3,7 @@ name: barcode-bqa
 description: Design and test MES 1D and 2D labels, GS1 strings, dot-pitch selection, offline approval, print packets, thermal degradation and first-pass measurement.
 ---
 
-# MES Barcode BQA
+# BarcodeQA
 
 Use the directory containing `package.json` and `scripts/barcode-bqa.mjs` as `<plugin-root>`. Keep the user's project separate. Run Node.js 22.16+ locally. Use synthetic identifiers for reproductions.
 

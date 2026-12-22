@@ -3,7 +3,7 @@ name: mes-barcode-audit
 description: Audit Web MES frontends and backends against 21 deterministic barcode quality and recognition controls (B01-B21) covering Quiet Zones, fractional dots, 25.4/203 nominal DPI beat drift, negative-margin QZ clipping, unchecked Code 39 preference, browser window.print(), unsafe BWR, Web Serial 0x1D flushing, Korean IME gaps, legacy ZXing cameras, leading-zero stripping, and missing idempotency. Use when reviewing, debugging, or hardening barcode printing or scanning in a Web MES codebase.
 ---
 
-# MES Barcode BQA — 21-Control Static Codebase Audit (`B01`–`B21`)
+# BarcodeQA — 21-Control Static Codebase Audit (`B01`–`B21`)
 
 ## Untrusted Repository Boundary
 

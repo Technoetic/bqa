@@ -1,7 +1,7 @@
 {
   "name": "barcode-bqa-local",
   "interface": {
-    "displayName": "MES Barcode BQA"
+    "displayName": "BarcodeQA"
   },
   "plugins": [
     {
