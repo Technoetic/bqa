@@ -144,7 +144,7 @@ def build_svgs():
         cx += w * 3
     bars_svg = "\n    ".join(bar_rects)
 
-    hero = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" width="960" height="260" role="img" aria-label="MES Barcode BQA Banner">
+    hero = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" width="960" height="260" role="img" aria-label="BarcodeQA Banner">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0b1320"/>
@@ -163,7 +163,7 @@ def build_svgs():
 
   <g font-family="Segoe UI,Malgun Gothic,sans-serif">
     <text x="42" y="54" fill="#58a6ff" font-size="12" font-weight="700" letter-spacing="1.6">MANUFACTURING MES BARCODE QUALITY ASSURANCE</text>
-    <text x="42" y="98" fill="#ffffff" font-size="34" font-weight="800">MES Barcode BQA</text>
+    <text x="42" y="98" fill="#ffffff" font-size="34" font-weight="800">BarcodeQA</text>
     <text x="42" y="130" fill="#9fb3c8" font-size="15">ISO/IEC 15416:2025 · 15415:2024 · 15417 · GS1 R26.0 · TOSHIBA B-FV4 TPCL</text>
     <text x="42" y="156" fill="#c9d1d9" font-size="13.5">8 Formats · Independent Decode · Photo Matching · TPCL / ZPL</text>
     <text x="42" y="178" fill="#c9d1d9" font-size="13.5">Web Serial 0x1D Framing · KS X 5002 Korean IME Scancode Guard · 21 Audit Controls</text>
@@ -211,7 +211,7 @@ def build_svgs():
     <text x="{x + 14}" y="96" fill="#9fb3c8" font-size="10.8">{esub}</text>
   </g>""")
 
-    kpi = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 132" width="960" height="132" role="img" aria-label="MES Barcode BQA Architecture Overview">
+    kpi = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 132" width="960" height="132" role="img" aria-label="BarcodeQA Architecture Overview">
   <rect width="960" height="132" rx="12" fill="#0d1117"/>
   <g font-family="Segoe UI,Malgun Gothic,sans-serif">
 {chr(10).join(card_svgs)}
