@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "oracle": {
+    "repository": "https://github.com/gs1/gs1-syntax-engine",
+    "commit": "b8c559a796b82f95343aa1769c383ac3debccab4",
+    "dictionaryRepository": "https://github.com/gs1/gs1-syntax-dictionary",
+    "dictionaryCommit": "d8d212a56f1c11d50fdd1a43ed6bb5176f64554e",
+    "dictionarySha256": "a81651601962d3a7f919ee35ada76dc1d064c24a5f7279468495c712df730aea"
+  },
+  "cases": [
+    {"id":"gtin-only","scan":"0109506000134352","classification":"match","expected":{"bqaDefault":{"ai":"(01)09506000134352"},"withoutRequisites":{"ai":"(01)09506000134352"},"strict":{"ai":"(01)09506000134352"}}},
+    {"id":"gs1-128","scan":"]C1010950600013435210LOT\u001d21S1","classification":"match","expected":{"bqaDefault":{"ai":"(01)09506000134352(10)LOT(21)S1"},"withoutRequisites":{"ai":"(01)09506000134352(10)LOT(21)S1"},"strict":{"ai":"(01)09506000134352(10)LOT(21)S1"}}},
+    {"id":"datamatrix","scan":"]d2010950600013435210LOT\u001d21S1","requiredAis":["01","10","21"],"classification":"match","expected":{"bqaDefault":{"ai":"(01)09506000134352(10)LOT(21)S1"},"bqaProfile":{"ai":"(01)09506000134352(10)LOT(21)S1"},"withoutRequisites":{"ai":"(01)09506000134352(10)LOT(21)S1"},"strict":{"ai":"(01)09506000134352(10)LOT(21)S1"}}},
+    {"id":"gs1-qr","scan":"]Q3010950600013435210LOT\u001d21S1","classification":"match","expected":{"bqaDefault":{"ai":"(01)09506000134352(10)LOT(21)S1"},"withoutRequisites":{"ai":"(01)09506000134352(10)LOT(21)S1"},"strict":{"ai":"(01)09506000134352(10)LOT(21)S1"}}},
+    {"id":"date-leap-good","scan":"010950600013435217240229","classification":"match","expected":{"bqaDefault":{"ai":"(01)09506000134352(17)240229"},"withoutRequisites":{"ai":"(01)09506000134352(17)240229"},"strict":{"ai":"(01)09506000134352(17)240229"}}},
+    {"id":"date-leap-bad","scan":"010950600013435217230229","classification":"match","expected":{"bqaDefault":{"code":"GS1_DATE_ERROR:17"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"date-month-end","scan":"010950600013435217240200","classification":"match","expected":{"bqaDefault":{"ai":"(01)09506000134352(17)240200"},"withoutRequisites":{"ai":"(01)09506000134352(17)240200"},"strict":{"ai":"(01)09506000134352(17)240200"}}},
+    {"id":"date-month-bad","scan":"010950600013435217241310","classification":"match","expected":{"bqaDefault":{"code":"GS1_DATE_ERROR:17"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"bad-check","scan":"010950600013435310LOT","classification":"match","expected":{"bqaDefault":{"code":"GS1_CHECK_DIGIT_ERROR:01"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"fixed-too-short","scan":"010950600013","classification":"match","expected":{"bqaDefault":{"code":"GS1_FIXED_LEN_ERROR:01"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"fixed-nonnumeric","scan":"01095060A0134352","classification":"match","expected":{"bqaDefault":{"code":"GS1_NUMERIC_ERROR:01"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"missing-sep","scan":"010950600013435210LOT21S1","requiredAis":["01","10","21"],"classification":"bqa-business-profile","expected":{"bqaDefault":{"ai":"(01)09506000134352(10)LOT21S1"},"bqaProfile":{"code":"GS1_MISSING_AI:21"},"withoutRequisites":{"ai":"(01)09506000134352(10)LOT21S1"},"strict":{"ai":"(01)09506000134352(10)LOT21S1"}}},
+    {"id":"leading-sep","scan":"\u001d0109506000134352","classification":"match","expected":{"bqaDefault":{"code":"GS1_INVALID_SEPARATOR"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"trailing-sep","scan":"010950600013435210LOT\u001d","classification":"bqa-stricter-input","expected":{"bqaDefault":{"code":"GS1_INVALID_SEPARATOR"},"withoutRequisites":{"ai":"(01)09506000134352(10)LOT"},"strict":{"ai":"(01)09506000134352(10)LOT"}}},
+    {"id":"double-sep","scan":"010950600013435210LOT\u001d\u001d21S1","classification":"match","expected":{"bqaDefault":{"code":"GS1_INVALID_SEPARATOR"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"sep-inside-fixed","scan":"01095\u001d06000134352","classification":"match","expected":{"bqaDefault":{"code":"GS1_FIXED_LEN_ERROR:01"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"sep-after-fixed","scan":"0109506000134352\u001d10LOT","classification":"match","expected":{"bqaDefault":{"ai":"(01)09506000134352(10)LOT"},"withoutRequisites":{"ai":"(01)09506000134352(10)LOT"},"strict":{"ai":"(01)09506000134352(10)LOT"}}},
+    {"id":"lot-charset","scan":"010950600013435210B@T","classification":"match","expected":{"bqaDefault":{"code":"GS1_CHARACTER_SET_ERROR:10"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"lot-max-length","scan":"010950600013435210AAAAAAAAAAAAAAAAAAAA","classification":"match","expected":{"bqaDefault":{"ai":"(01)09506000134352(10)AAAAAAAAAAAAAAAAAAAA"},"withoutRequisites":{"ai":"(01)09506000134352(10)AAAAAAAAAAAAAAAAAAAA"},"strict":{"ai":"(01)09506000134352(10)AAAAAAAAAAAAAAAAAAAA"}}},
+    {"id":"lot-overlong","scan":"010950600013435210AAAAAAAAAAAAAAAAAAAAA","classification":"match","expected":{"bqaDefault":{"code":"GS1_VAR_LEN_ERROR:10"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"lot-empty","scan":"010950600013435210","classification":"match","expected":{"bqaDefault":{"code":"GS1_VAR_LEN_ERROR:10"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"lot-only","scan":"10LOT","classification":"gs1-requisite-ai","expected":{"bqaDefault":{"ai":"(10)LOT"},"withoutRequisites":{"ai":"(10)LOT"},"strict":{"code":"reject"}}},
+    {"id":"serial-only","scan":"21S1","classification":"gs1-requisite-ai","expected":{"bqaDefault":{"ai":"(21)S1"},"withoutRequisites":{"ai":"(21)S1"},"strict":{"code":"reject"}}},
+    {"id":"unsupported-assigned","scan":"0109506000134352235TPX","classification":"unsupported-bqa-ai","expected":{"bqaDefault":{"code":"GS1_UNKNOWN_AI:235T"},"withoutRequisites":{"ai":"(01)09506000134352(235)TPX"},"strict":{"ai":"(01)09506000134352(235)TPX"}}},
+    {"id":"unknown-ai","scan":"0109506000134352040ABC","classification":"match","expected":{"bqaDefault":{"code":"GS1_UNKNOWN_AI:040A"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"dup-ai","scan":"01095060001343520109506000134352","classification":"bqa-stricter-input","expected":{"bqaDefault":{"code":"GS1_DUPLICATE_AI:01"},"withoutRequisites":{"ai":"(01)09506000134352(01)09506000134352"},"strict":{"ai":"(01)09506000134352(01)09506000134352"}}},
+    {"id":"required-serial","scan":"010950600013435210LOT","requiredAis":["01","10","21"],"classification":"bqa-business-profile","expected":{"bqaDefault":{"ai":"(01)09506000134352(10)LOT"},"bqaProfile":{"code":"GS1_MISSING_AI:21"},"withoutRequisites":{"ai":"(01)09506000134352(10)LOT"},"strict":{"ai":"(01)09506000134352(10)LOT"}}},
+    {"id":"count-nonnumeric","scan":"010950600013435237ABC","classification":"match","expected":{"bqaDefault":{"code":"GS1_NUMERIC_ERROR:37"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"variable-empty","scan":"010950600013435210\u001d21S1","classification":"match","expected":{"bqaDefault":{"code":"GS1_VAR_LEN_ERROR:10"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}},
+    {"id":"greek-lot","scan":"010950600013435210Λ","classification":"match","expected":{"bqaDefault":{"code":"GS1_CHARACTER_SET_ERROR:10"},"withoutRequisites":{"code":"reject"},"strict":{"code":"reject"}}}
+  ]
+}

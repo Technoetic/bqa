@@ -1,4 +1,4 @@
-/* mes-barcode-bqa v0.2.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
+/* mes-barcode-bqa v0.2.1 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
 
 // === lib/core/profiles.mjs ===
 /**
@@ -12,7 +12,7 @@
  * - Industrial 600 dpi class: 23.6 dots/mm (600 dpi) / 24.0 dots/mm (609.6 dpi)
  */
 
-export const BQA_ENGINE_VERSION = "0.2.0";
+export const BQA_ENGINE_VERSION = "0.2.1";
 export const GS1_RELEASE_DEFAULT = "26.0";
 
 export const PRINTER_PROFILES = Object.freeze({
