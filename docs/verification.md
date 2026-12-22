@@ -39,6 +39,34 @@ In the standard fixture, 60 misses came from spread and shrinkage, 56 from fract
 
 The separate camera check supplies the same center strip and full grayscale buffer as the camera adapter. The clean poses are upright and rotated 90 degrees. The tilted poses combine non-integer scaling, a horizontal offset, a brightness gradient and seeded noise. The decoder receives no reference bytes or expected format. Each single code must match in kind, text and bytes. An ordinary miss in a two-code scene fails the test because ambiguity must be explicit. The 500 ms test budget accommodates CI machines and is not a camera latency target. Browser access, autofocus, rolling shutter and real sensor behavior still need device testing.
 
+## GS1 syntax cross-check (offline)
+
+The [regression fixture](../test/fixtures/gs1-oracle/cases.json) compares BQA's element-string parser with the official [GS1 Barcode Syntax Engine](https://github.com/gs1/gs1-syntax-engine) and [Syntax Dictionary](https://github.com/gs1/gs1-syntax-dictionary), referenced by the EPCIS axis in [Reference Atlas](https://technoetic.github.io/reference-atlas/?view=sources&plugin=epcis). Normal tests replay the recorded reference results without a compiler, network, or production data. The engine is not bundled or used in production.
+
+The official engine runs with default validations and with **only** requisite-AI checking disabled; the latter is not a standards-conformance verdict. BQA runs with and without a sample MES profile that requires AI 01 (GTIN), 10 (lot) and 21 (serial). The native adapter adds the GS1 DataMatrix AIM prefix to samples with no prefix, without changing the data bytes. Explicit GS1-128, GS1 DataMatrix and GS1 QR prefixes are preserved.
+
+| Classification | Count | Interpretation |
+| --- | ---: | --- |
+| Same decision | 23 | Exact ordered AI data on acceptance, or both reject. |
+| GS1 requisite association | 2 | BQA parses an isolated lot or serial field; the GS1 default profile requires an associated identifier. |
+| BQA MES profile | 2 | Mandatory serial catches an absent AI 21, including when a missing ASCII 29 separator makes the would-be serial part of the lot string. |
+| BQA stricter input | 2 | The pinned GS1 engine accepts the tested trailing separator and repeated identical AI; BQA rejects those inputs. |
+| Outside BQA's AI subset | 1 | GS1 accepts AI 235 with GTIN; BQA currently does not implement AI 235. |
+
+These are observations from 30 synthetic input strings, not barcode image tests, production statistics or certification. The test does not expand BQA's supported AI list or change the approval rules. A separator that is missing between variable-length fields can be indistinguishable from a valid value without the MES profile's required AIs; do not guess the original field boundary.
+
+To reproduce the official results, obtain the indicated public Git commits once into separate checkouts. Then execute the comparison locally without network access (Git, GNU Make, a C compiler and tar required; tested on Linux):
+
+```sh
+git clone https://github.com/gs1/gs1-syntax-engine.git ../gs1-syntax-engine
+git -C ../gs1-syntax-engine checkout --detach b8c559a796b82f95343aa1769c383ac3debccab4
+git clone https://github.com/gs1/gs1-syntax-dictionary.git ../gs1-syntax-dictionary
+git -C ../gs1-syntax-dictionary checkout --detach d8d212a56f1c11d50fdd1a43ed6bb5176f64554e
+node scripts/check-gs1-oracle.mjs ../gs1-syntax-engine ../gs1-syntax-dictionary
+```
+
+Run the example from the BQA repository, or supply absolute paths to pre-existing checkouts outside it. The verifier checks both revisions and the dictionary SHA-256, compiles only the pinned Git objects in a temporary directory, then compares all 60 native decisions and cleans up. It does not refresh expected results automatically; review upstream differences before changing the fixture.
+
 ## What to test on an actual line
 
 1. Print current and proposed labels on the same printer, resolution, media, ribbon, speed and darkness. Include the longest allowed strings and neighboring labels. Randomize the order. Use a test operation namespace and no production transactions.

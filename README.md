@@ -52,6 +52,10 @@ node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-
 | 입력 | 두 프레임의 일치 확인, HID 한글 입력기 복구, Web Serial 구분자 보존, 사진의 복수 코드 거부, 승인 라벨 형식과 원문 대조 |
 | 집계 | 첫 시도, 재시도, 중복 전송, 미판독, 오독, MES 저장 확인을 따로 기록합니다. `stratumKey`로 장비·작업조별 관측값을 분리할 수 있습니다. |
 
+## 0.2.1에서 달라진 점
+
+- GS1 공식 Syntax Engine과 교차 확인하는 오프라인 회귀 시험을 추가했습니다. 테스트 결과는 문법과 업무 규칙을 구분하며, 인쇄 승인·스캔·MES 저장 동작이나 런타임 의존성은 바꾸지 않습니다.
+
 ## 0.2.0에서 달라진 점
 
 - 승인 시 자체 검증기와 [내장 ZXing-C++ 판독기](THIRD_PARTY_NOTICES.txt)가 보정 전 원본의 형식과 데이터 바이트를 확인합니다. WebAssembly를 사용할 수 없으면 승인을 중단합니다.
@@ -74,6 +78,8 @@ npm run verify
 [카메라 모의 시험](scripts/verify-camera.mjs)에서는 1,280×720 화면 안에 여덟 형식을 정방향·90도·왼쪽 기울임·오른쪽 기울임으로 배치했습니다. 한 개가 보이는 32장에서는 형식과 원문 바이트가 일치했고, 조준선에 두 개가 겹친 8장에서는 모두 판독을 보류했습니다. 같은 내용이 인쇄된 두 장도 구분합니다. `npm run verify:camera`로 따로 실행할 수 있습니다.
 
 [시험 코드](scripts/benchmark-labels.mjs)는 두 버전의 기본 내장 판독 경로를 비교합니다. 외부 판독기를 연결하지 않은 0.1.0의 기본 경로는 Code 128 위주였습니다. 기본 시험은 세 형식에 2·3·4도트를 사용하고, 확장 시험은 여덟 형식에 다른 원문을 사용합니다. **합성 시험 수치는 현장 첫 판독률을 나타내지 않습니다.** [검증 방법과 잔여 한계](docs/verification.md)를 참고하세요.
+
+GS1 문법은 [공식 엔진 대조 시험](docs/verification.md#gs1-syntax-cross-check-offline)의 합성 입력 30건으로 검사합니다. GS1의 필수 AI 조합과 MES 업무별 필수 AI를 나눠 기록하며, 공식 엔진은 제품에 포함하지 않습니다.
 
 프린터의 헤드·리본·용지, 스캐너 설정, 초점과 조명은 현장에서 확인해야 합니다. 실물 등급은 [GS1 인쇄 품질 안내](https://support.gs1.org/support/solutions/articles/43000734152-how-can-i-measure-the-quality-of-my-printed-barcodes-)에 따라 해당 형식의 교정된 검증기로 측정합니다.
 
