@@ -10,6 +10,10 @@
  *   tpcl      Create an approved TPCL packet (native or SG)
  *   zpl       Create an approved ZPL packet (native or ^GF)
  *   gs1       Parse and validate GS1 Release 26.0 / MES compound barcode payloads
+ *   dl-parse  Parse a GS1 Digital Link URI (path or compressed query form) offline
+ *   artwork   Analyze artwork 660nm contrast / geometry / predicted grade (opt-in, not certification)
+ *   breakdown Run the opt-in 90% read-rate breakdown-threshold axes (DataMatrix stress)
+ *   status    Offline reader/standard/profile freshness gate and generation ladder
  *   degrade   Run all 13 deterministic degradation stress tests on a payload
  *   lcl       Calculate exact Clopper-Pearson one-sided 95% LCL sample sizes or lower bound
  *   profiles  List verified printer profiles, label specs, and GS1 SST presets
@@ -19,6 +23,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import {
   BQA_ENGINE_VERSION,
   PRINTER_PROFILES,
@@ -31,6 +36,11 @@ import {
   getPrinterProfile,
   getLabelSpec,
   parseMesBarcodePayload,
+  parseGs1DigitalLink,
+  analyzeArtwork,
+  runBreakdownSuite,
+  checkReaderFreshness,
+  toGray255,
   clopperPearsonMinSamples,
   clopperPearsonLowerBound,
 } from "../lib/core/index.mjs";
@@ -68,6 +78,75 @@ function unescapeControl(s) {
   return String(s ?? "").replace(/\\x1d/gi, "\x1d").replace(/\\r/g, "\r").replace(/\\n/g, "\n");
 }
 
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : (pb <= pc ? b : c);
+}
+
+// Minimal CLI-side 1-bit grayscale PNG reader for `artwork --png`.
+// (The core library only ships the 1-bit PNG encoder.)
+function decode1BitPng(buffer) {
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (buffer.length < 8 || !sig.every((b, i) => buffer[i] === b)) throw new Error("INVALID_PNG_SIGNATURE");
+  let offset = 8;
+  let width = 0, height = 0, bitDepth = 0, colorType = -1, interlace = 0;
+  let ppmX = 0, ppmY = 0, physUnit = 0;
+  const idat = [];
+  while (offset + 8 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString("ascii", offset + 4, offset + 8);
+    const data = buffer.subarray(offset + 8, offset + 8 + length);
+    offset += 12 + length;
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+      interlace = data[12];
+    } else if (type === "pHYs") {
+      ppmX = data.readUInt32BE(0);
+      ppmY = data.readUInt32BE(4);
+      physUnit = data[8];
+    } else if (type === "IDAT") {
+      idat.push(data);
+    } else if (type === "IEND") break;
+  }
+  if (!width || !height || width * height > 4_000_000) throw new Error("INVALID_PNG_DIMENSIONS");
+  if (bitDepth !== 1 || colorType !== 0) throw new Error("PNG_REQUIRES_1BIT_GRAYSCALE");
+  if (interlace !== 0) throw new Error("PNG_INTERLACE_NOT_SUPPORTED");
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const rowBytes = Math.ceil(width / 8);
+  if (raw.length < (rowBytes + 1) * height) throw new Error("PNG_TRUNCATED");
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (rowBytes + 1)];
+    const line = Buffer.from(raw.subarray(y * (rowBytes + 1) + 1, (y + 1) * (rowBytes + 1)));
+    const prev = y > 0 ? rows[y - 1] : Buffer.alloc(rowBytes);
+    for (let x = 0; x < rowBytes; x++) {
+      const left = x > 0 ? line[x - 1] : 0;
+      const up = prev[x];
+      const upLeft = x > 0 ? prev[x - 1] : 0;
+      if (filter === 1) line[x] = (line[x] + left) & 0xff;
+      else if (filter === 2) line[x] = (line[x] + up) & 0xff;
+      else if (filter === 3) line[x] = (line[x] + ((left + up) >> 1)) & 0xff;
+      else if (filter === 4) line[x] = (line[x] + paethPredictor(left, up, upLeft)) & 0xff;
+      else if (filter !== 0) throw new Error("PNG_UNSUPPORTED_FILTER");
+    }
+    rows.push(line);
+  }
+  const gray = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const bit = (rows[y][x >> 3] >> (7 - (x & 7))) & 1;
+      // PNG grayscale 1-bit: 0 = black ink, 1 = white. BQA gray: 255 = ink.
+      gray[y * width + x] = bit === 0 ? 255 : 0;
+    }
+  }
+  const dotsPerMm = physUnit === 1 && ppmX > 0 ? ppmX / 1000 : 8;
+  return { gray, width, height, dotsPerMm };
+}
+
 function printHelp() {
   console.log(`BarcodeQA CLI v${BQA_ENGINE_VERSION}
 
@@ -82,10 +161,16 @@ Commands:
   validate   --payload <str> [--printer ...] [--label ...] [--sst ...] [--dots <num>] [--json]
   tpcl       --payload <str> [--dots 3] [--pitch 33] [--width 70] [--height 30] [--json]
   zpl        --payload <str> [--dots 3] [--bar-height-dots 104] [--gs1] [--json]
-  gs1        --payload <str> [--json]
+  gs1        --payload <str> [--json] [--kinds GS1_DIGITAL_LINK]
+  dl-parse   --payload <uri> [--require-https] [--compressed auto|true|false] [--json]
+  artwork    --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--json]
+  breakdown  --payload <str> [--symbology DATAMATRIX] [--dots <int>] [--frames 12] [--seed 42]
+             [--axis name1,name2] [--target 0.9] [--json]
+  status     [--strict] [--now <iso>] [--facts <json-file>] [--json]
   degrade    --payload <str> [--symbology ...] [--dots <int>] [--max-no-reads 0..13]
   Label and printer options include --ecc L|M|Q|H, --bwr <dots>, --no-mod43, --no-hri,
-             --required-ais 01,10, --stress, --max-no-reads 0..13 and --raster (printer commands).
+             --required-ais 01,10, --payload-format auto|digital-link, --stress,
+             --max-no-reads 0..13 and --raster (printer commands).
   lcl        [--target 0.999] [--max-failures 0] [--trials N --failures F] [--json]
   profiles   [--json]
   demo       --out <new-html-file>
@@ -94,7 +179,7 @@ Commands:
 }
 
 async function main() {
-  const { cmd, flags } = parseArgs(process.argv.slice(2));
+  const { cmd, pos, flags } = parseArgs(process.argv.slice(2));
   const asJson = Boolean(flags.json);
 
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
@@ -188,6 +273,7 @@ async function main() {
       renderSvg: cmd === "approve", renderPng: cmd === "approve" && Boolean(flags["png-out"]),
       runDegradations: cmd === "degrade" || Boolean(flags.stress),
       maxNoReads: number("max-no-reads",null),
+      payloadFormat: flags["payload-format"] ?? "auto",
     };
     if (cmd==="plan") {
       const plan=await recommendLabelPitch(request);
@@ -243,9 +329,87 @@ async function main() {
 
   if (cmd === "gs1") {
     const payload = unescapeControl(flags.payload);
-    const parsed = parseMesBarcodePayload(payload);
+    const kinds = typeof flags.kinds === "string" ? flags.kinds.split(",").map((s) => s.trim()).filter(Boolean) : null;
+    const parsed = parseMesBarcodePayload(payload, kinds ? { kinds } : {});
     console.log(JSON.stringify(parsed, null, 2));
     if (!parsed.ok) process.exit(2);
+    return;
+  }
+
+  if (cmd === "dl-parse") {
+    const input = typeof flags.payload === "string" ? flags.payload : (pos[0] ?? "");
+    const compressedRaw = flags.compressed === undefined ? "auto" : flags.compressed;
+    const compressed = compressedRaw === true || compressedRaw === "true" ? true
+      : (compressedRaw === "false" ? false : "auto");
+    const parsed = parseGs1DigitalLink(input, { compressed, requireHttps: Boolean(flags["require-https"]) });
+    console.log(JSON.stringify(parsed, null, 2));
+    if (!parsed.ok) process.exit(2);
+    return;
+  }
+
+  if (cmd === "artwork") {
+    const pngPath = typeof flags.png === "string" ? flags.png : pos[0];
+    let result;
+    let source;
+    if (pngPath) {
+      const decoded = decode1BitPng(fs.readFileSync(path.resolve(pngPath)));
+      result = analyzeArtwork({
+        pixels: decoded.gray, width: decoded.width, height: decoded.height,
+        dotsPerMm: flags["dots-per-mm"] !== undefined ? Number(flags["dots-per-mm"]) : decoded.dotsPerMm,
+        symbology: flags.symbology ?? null,
+        moduleDots: flags.dots !== undefined ? Number(flags.dots) : null,
+      });
+      source = { type: "png1bit", file: path.basename(pngPath), width: decoded.width, height: decoded.height };
+    } else if (typeof flags.payload === "string" && flags.payload) {
+      const payload = unescapeControl(flags.payload);
+      const approved = await validateAndApproveLabel({
+        payload, symbology: flags.symbology ?? "CODE128", labelSpecId: flags.label ?? "70x50",
+        printerProfileId: flags.printer ?? "toshiba-bfv4-gs-203",
+        moduleDots: flags.dots !== undefined ? Number(flags.dots) : null, renderSvg: false,
+        ...(flags["payload-format"] ? { payloadFormat: flags["payload-format"] } : {}),
+      });
+      if (!approved.approved) { console.log(JSON.stringify(approved, null, 2)); process.exit(2); }
+      const a = approved.artifact;
+      result = analyzeArtwork({
+        pixels: toGray255(a.bitmap), width: a.widthDots, height: a.heightDots,
+        dotsPerMm: a.dotsPerMm, symbology: a.symbology, moduleDots: a.moduleDots,
+      });
+      source = { type: "approved-artifact", width: a.widthDots, height: a.heightDots, sha256: a.sha256 };
+    } else {
+      throw new Error("artwork requires --png <1bit-png> or --payload <str>");
+    }
+    console.log(JSON.stringify({ source, ...result }, null, 2));
+    return;
+  }
+
+  if (cmd === "breakdown") {
+    if (typeof flags.payload !== "string" || !flags.payload) throw new Error("--payload <str> is required");
+    const approved = await validateAndApproveLabel({
+      payload: unescapeControl(flags.payload), symbology: flags.symbology ?? "DATAMATRIX",
+      labelSpecId: flags.label ?? "70x50", printerProfileId: flags.printer ?? "toshiba-bfv4-ts-300",
+      moduleDots: flags.dots !== undefined ? Number(flags.dots) : 3, renderSvg: false,
+    });
+    if (!approved.approved) { console.log(JSON.stringify(approved, null, 2)); process.exit(2); }
+    const axes = typeof flags.axis === "string" ? flags.axis.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+    const report = await runBreakdownSuite(approved.artifact, {
+      axes,
+      framesPerPoint: flags.frames !== undefined ? Number(flags.frames) : 12,
+      seed: flags.seed !== undefined ? Number(flags.seed) : 42,
+      targetReadRate: flags.target !== undefined ? Number(flags.target) : 0.9,
+    });
+    console.log(JSON.stringify({ moduleDots: approved.artifact.moduleDots, ...report }, null, 2));
+    if (report.misreads > 0) process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === "status") {
+    const now = typeof flags.now === "string" ? Date.parse(flags.now) : Date.now();
+    if (!Number.isFinite(now)) throw new Error("INVALID --now");
+    let hostFacts = {};
+    if (typeof flags.facts === "string") hostFacts = JSON.parse(fs.readFileSync(path.resolve(flags.facts), "utf8"));
+    const report = checkReaderFreshness({ now, hostFacts, strict: Boolean(flags.strict) });
+    console.log(JSON.stringify(report, null, 2));
+    if (report.gate.blocked) process.exitCode = 2;
     return;
   }
 

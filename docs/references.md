@@ -1,6 +1,6 @@
 # Standards, manuals, research and software
 
-This bibliography lists the project's background references. [Verification](verification.md) describes the actual test conditions and links to the implementation sources used for 0.2.0. See [third-party notices](../THIRD_PARTY_NOTICES.txt) for the packaged reader.
+This bibliography lists the project's background references. [Verification](verification.md) describes the actual test conditions and links to the implementation sources used for 0.2.0 and the opt-in 0.3.0 additions. See [third-party notices](../THIRD_PARTY_NOTICES.txt) for the packaged reader. Reference #32 remains the implementation basis for the experimental Data Matrix grid extractor roadmap.
 
 ## International Standards & GS1 Specifications
 1. **ISO/IEC JTC 1/SC 31 Catalogue** (ISO/IEC 15416:2025, 15415:2024, 15426-1:2006, 15426-2:2023, 15417:2007/Amd 1:2026, 16388:2023, 18004:2024, 16022:2024, 15438:2015, 29158:2025) — https://www.iso.org/committee/45332/x/catalogue/
@@ -59,3 +59,16 @@ This bibliography lists the project's background references. [Verification](veri
 48. **libdmtx** (Simplified BSD) — https://github.com/dmtx/libdmtx
 49. **OpenCV & WeChatQRCode** (Apache-2.0) — https://github.com/opencv/opencv
 50. **BoofCV** (Apache-2.0) — https://boofcv.org/index.php?title=Performance:QrCode
+
+## v0.3.0 additions (opt-in artwork, breakdown, Digital Link, verifier schema, offline contracts)
+
+> `trulyfinal/barcode-grader`, `libscanner/datamatrix-benchmark` and `arisk/aidc` are referenced for behavior and report-field concepts only; no code or dataset is copied or bundled. `bashrc2/datamatrix` is **GPL-3.0**: concept reference only for report field composition, no code copied (개념 참고, 코드 미포함). No external package is installed for any entry below.
+51. **trulyfinal/barcode-grader** (MIT) — https://github.com/trulyfinal/barcode-grader — 660 nm contrast / bar height / quiet zone / predicted ISO grade and multi-phase sampling concept reference (`lib/core/artwork.mjs`).
+52. **libscanner/datamatrix-benchmark** (MIT-0) — https://github.com/libscanner/datamatrix-benchmark — 1,368-image Data Matrix benchmark and 90% read-rate breakdown-threshold concept reference (`lib/core/breakdown.mjs`).
+53. **arisk/aidc** (MIT) — https://github.com/arisk/aidc — GS1 Digital Link URI (path/compressed) and AIM symbology identifier behavior reference; recorded offline vectors only (`test/fixtures/gs1-digital-link/cases.json`).
+54. **bashrc2/datamatrix** (GPL-3.0) — https://github.com/bashrc2/datamatrix — DPM/GS1 verifier report JSON field composition concept only; no code included.
+55. **Axicon 15000 v8.0–v9.2 release notes** — https://axicon.com/release-notes-2d — ISO/IEC 15415:2024 / 15416:2025 / 29158:2025 parameter and composite linkage-flag concepts.
+56. **Paes, A. (Zenodo, 2026-11-16)**, *Cascading Edge-to-Cloud Resolution and Deterministic Offline-First Parsing for GS1 Digital Link 2D Barcodes* — https://doi.org/10.5281/zenodo.24270285 — offline-first deterministic Digital Link parsing principles.
+57. **Sadat Hosseini & Aghili (Research Square preprint, v1)**, *Closed-Set DataMatrix Recognition on Patterned Industrial Surfaces via Hierarchical Rule Matching and Multi-Stage Adaptive Thresholding* — https://doi.org/10.21203/rs.3.rs-9784665/v1 — closed-set gate and four-stage adaptive binarization vote (Tier 2.5).
+58. **Hu, Zhong, Chen, Chen (MDPI Electronics, 2025, 14(12):2395)**, *DataMatrix Code Recognition Method Based on Coarse Positioning of Images* — https://www.mdpi.com/2079-9292/14/12/2395 — projection waveform / EWMA grid correction concept (experimental roadmap).
+59. **Han, Liu, Yu (IEEE ONCON 2025)**, *Robust Industrial Localization of Dot-Pattern Data Matrix Codes on Metallic Surfaces* — https://doi.org/10.1109/oncon68412.2025.11384492 — dot-pattern metallic DPM localization roadmap (deep learning / RANSAC homography excluded).

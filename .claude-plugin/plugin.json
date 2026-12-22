@@ -1,6 +1,6 @@
 {
   "name": "barcode-bqa",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls.",
   "author": {
     "name": "Technoetic"

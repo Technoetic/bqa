@@ -38,6 +38,10 @@ node scripts/barcode-bqa.mjs approve --symbology GS1_DATAMATRIX --payload "01095
 node scripts/barcode-bqa.mjs tpcl --payload LOT-007 --raster --json
 node scripts/barcode-bqa.mjs zpl --symbology QR --payload "생산-01" --json
 node scripts/barcode-bqa.mjs lcl --trials 2995 --failures 0
+node scripts/barcode-bqa.mjs dl-parse --payload "https://example.com/01/09506000134352/10/LOT009/21/SN00042"
+node scripts/barcode-bqa.mjs artwork --payload LOT-007 --dots 3
+node scripts/barcode-bqa.mjs breakdown --payload DM-01 --symbology DATAMATRIX --axis rotationDeg,noiseSigma --frames 4
+node scripts/barcode-bqa.mjs status --json
 node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-finding
 ```
 
@@ -53,6 +57,18 @@ node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-
 | 인쇄 | 프린터별 정수 도트, 여백, 사람이 읽는 문구의 높이, 안전한 바 폭 보정, 1비트 PNG와 SVG. GS1·한글 등은 승인된 도트맵으로 TPCL 또는 ZPL을 생성합니다. |
 | 입력 | 두 프레임의 일치 확인, HID 한글 입력기 복구, Web Serial 구분자 보존, 사진의 복수 코드 거부, 승인 라벨 형식과 원문 대조 |
 | 집계 | 첫 시도, 재시도, 중복 전송, 미판독, 오독, MES 저장 확인을 따로 기록합니다. `stratumKey`로 장비·작업조별 관측값을 분리할 수 있습니다. |
+
+## 0.3.0에서 달라진 점
+
+- 모두 opt-in인 사전 점검·분석 기능을 추가했습니다. 기존 21개 정적 통제, 13종 손상 시험, 8계층 실패 텔레메트리, 기본 승인·인쇄·저장·텔레메트리 동작과 런타임 의존성 0은 그대로입니다.
+- **아트워크 사전 점검**(`artwork` 명령, `analyzeArtwork`)은 sRGB R 채널 근사로 660nm 대비를 추정하고 바 높이·여백을 실측하며, ISO/IEC 15416:2025 / 15415:2024 **예측** 등급을 `predicted:true`, `isCertification:false`로 반환합니다. 실물 교정 검증기 등급이 아니며 `validateIsoVerifierRecord`가 예측 등급 기록을 거부합니다.
+- **90% 판독 한계점(breakdown threshold) 시험**(`breakdown` 명령, `runBreakdownSuite`)은 곡면·물결·구겨짐·극단 회전을 포함한 14개 축에서 90% 판독률 한계점을 산출합니다. 기존 13종 시험은 동결했습니다.
+- **GS1 Digital Link 오프라인 파싱**(`dl-parse` 명령, `parseGs1DigitalLink`)은 경로형/압축형 URI를 resolver 호출 없이 결정론적으로 해석하고 `DL_*` 오류 코드를 반환합니다. AIM 식별자 표를 확장하되 기존 GS1 4종(`]C1`/`]d2`/`]Q3`/`]e0`) 의미는 유지합니다. 오프라인 회귀 벡터 24건을 기록했습니다.
+- **검증기 파라미터 엄격 스키마**(`validateVerifierParameters`, `strict:true`)와 복합 코드 linkage 누락 경고(`COMPOSITE_LINKAGE_WITHOUT_LINKED_CODE`)를 추가했습니다. BQA는 등급을 계산하지 않고 외부 검증기 기록의 형식·일관성만 확인합니다.
+- **닫힌 집합 게이트**(`closedSet`/`readClosedSet`)는 목록 밖 코드를 `NOT_IN_CLOSED_SET`으로 거부합니다. 목록에 잘못 등록된 코드의 진위·정품 여부는 증명하지 못합니다.
+- **4단계 적응 이진화 다수결**(Tier 2.5, `binarizationVote:true`)은 CLAHE 근사·Adaptive Gaussian·Adaptive Mean·Otsu 마스크 4개 중 3개 이상이 일치할 때만 채택하고 충돌 시 `CONFLICTING_BINARIZATION_RESULTS`로 보류합니다.
+- **오프라인 계약 4종**(`buildMatchedControlSample`, `queryMultiLayerStatus`, `detectLayerDisagreement`, `checkReaderFreshness`/`generationLadder`)은 대조군 할당 계획, `failed !== miss` 다계층 상태, 공변량을 제어한 판독률 급락 신호(`isIsoGrade:false`), 오프라인 신선도 점검을 제공합니다. 네트워크 호출·자동 다운로드는 없습니다.
+- PDF/SVG 파싱, 딥러닝 검출, GS1 resolver·BioQ/AstroQ 네트워크 호출, 실물 ISO 인증은 제외했습니다. 참고 문헌 중 `bashrc2/datamatrix`는 GPL-3.0으로 **개념 참고, 코드 미포함**이며, 어느 참고 저장소의 코드·데이터셋도 번들하지 않았습니다.
 
 ## 0.2.1에서 달라진 점
 

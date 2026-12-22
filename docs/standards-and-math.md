@@ -2,7 +2,7 @@
 
 The entries below identify the engineering references and assumptions used by the code. The implemented presets cover selected constraints. Confirm application-specific requirements against the applicable edition and trading-partner agreement. See [test methods](verification.md) for evidence and limits.
 
-## 1. International Standards Reference Matrix (as of 2026-12-21)
+## 1. International Standards Reference Matrix (as of 2026-12-23)
 
 | Standard | Reference edition | Enforced / Modeled in `mes-barcode-bqa` |
 | :--- | :--- | :--- |
@@ -42,3 +42,39 @@ For an illustrative latency model, `2.0 + 0.10 × 12.0 + 0.02 × 45.0 = 4.10 ms`
 | **99.9%** | 0.1% | **2,995** | 4,742 | 6,294 |
 | **99.99%** | 0.01% | **29,956** | 47,437 | 62,956 |
 | **99.999%** | 0.001% | **299,572** | 474,385 | 629,578 |
+
+## 5. v0.3.0 opt-in additions (default path unchanged)
+
+All additions below are **opt-in** and pure JavaScript (zero new runtime dependencies, offline). The 21 static controls (`B01`–`B21`), the 13-case degradation suite, `FAILURE_LAYERS` (8 layers), default approval/print/storage and `validateIsoVerifierRecord()` synthetic-decode rejection are unchanged.
+
+### 5-1. Artwork pre-check (`artwork.mjs`)
+- **660 nm contrast approximation**: the sRGB red channel is linearized (`v <= 0.04045 ? v/12.92 : ((v+0.055)/1.055)^2.4`) and trimmed 5%/95% percentiles estimate ink/paper reflectance. `symbolContrast = Rmax - Rmin`, `printContrastRatio = (Rmax - Rmin)/(Rmax + Rmin)`, minimum 0.20. Model id `srgb-r-channel-approx-660nm`. Red/yellow ink appears bright under 660 nm red light and yields low contrast; cyan/black ink yields high contrast. This is an approximation and not spectral measurement.
+- **Geometry measurement**: ink bounding box, module pitch from low-percentile run length, quiet zone in modules, bar height, X size and margins in mm. Linear minimum bar height 12.7 mm (P1 finding), quiet zone requirement from the symbology (10 modules linear, 4 QR, 1 Data Matrix).
+- **Predicted grade**: ISO/IEC 15416:2025 (linear) / ISO/IEC 15415:2024 (2D) simplified heuristic (contrast, modulation from local row contrast, quiet zone). Every result forces `predicted: true`, `isCertification: false`; `validateIsoVerifierRecord()` rejects any record with `predicted: true` or `isCertification: false` (`PREDICTED_GRADE_CANNOT_BE_VERIFIER_RECORD`). Line grade is capped at 4.0, letter bands A >= 3.5, B >= 2.5, C >= 1.5, D >= 0.5.
+- **Phase sampling**: `sampleAtPhases()` bilinearly shifts by phase 0/0.25/0.5/0.75 px on `x`, `y` or `xy`. `runPhaseSweep()` rejects distinct phase results as `AMBIGUOUS_PHASE_RESULT`. `runVisionCascade({ phaseSweep: true })` runs after Tier 1/2 and inside the time budget.
+
+### 5-2. Breakdown threshold (`breakdown.mjs`)
+- Adds 14 parametric axes (modulePx, rotationDeg 0–270°, defocusSigma, motionBlurPx, noiseSigma, contrast, dotGain −55…+70%, damageRatio, jpegQuality, planeTiltDeg, cylinderArcDeg, waveModules, crumpleModules, inverted) while freezing the original 13-case suite.
+- For each axis, points are evaluated outward from nominal and the first point whose read rate falls below `targetReadRate` (default 0.90) stops the scan. `breakdown.value` is the farthest contiguous passing value; `exhaustedTestedRange=true` means every tested point passed. `framesPerPoint` deterministic sub-pixel frames are generated per point (seed-controlled), and `misreads` is reported (expected 0).
+- Synthetic parametric degradation only; it does not represent field read rate or physical print grade.
+
+### 5-3. GS1 Digital Link and AIM table (`digital-link.mjs`, `gs1.mjs`)
+- Offline parser for path form (`/01/<gtin>/10/<lot>?17=<date>`) and compressed query form (`?01=...&10=...`). No resolver or network call (`resolverCalled: false`).
+- Order-independent: AIs are sorted numerically, variable-length values get `0x1D` except the last, duplicates rejected (`DL_DUPLICATE_AI:<ai>`), a primary key (00/01/253/255/401/402/414/415/417) is required. Mod-10/date/character-set checks reuse `parseGs1ElementString()` and map errors to `DL_*`.
+- `parseMesBarcodePayload(..., { kinds: ["GS1_DIGITAL_LINK"] })` is opt-in (default 4 kinds unchanged). `validateAndApproveLabel({ payloadFormat: "digital-link" })` is opt-in for GS1 DataMatrix only and encodes the canonical element string while keeping the original URI on the artifact.
+- AIM identifiers are table-based (`AIM_IDENTIFIERS`). The four GS1 meanings (`]C1`, `]d2`, `]Q3`, `]e0`) are preserved; non-GS1 and unknown identifiers are still rejected by the GS1 parser with `GS1_INVALID_AIM_PREFIX`.
+
+### 5-4. Verifier record schema (`telemetry.mjs`)
+- `validateVerifierParameters(record, { strict: true })` validates ISO/IEC 15415:2024, 15416:2025 and 29158:2025 parameter shapes/ranges. DPM fields: `wavelengthNm > 0`, `lightingAngle` in {90, 45}, `apertureMil > 0`, `cellShapeVariance >= 0`, `reflectanceHistogram` summary only (`bins/min/max/mean`; raw arrays rejected with `RAW_IMAGE_DATA_FORBIDDEN`), `dotConnectionUsed` boolean, optional `linkedCode`.
+- Optional `composite: { linkageFlag, linkedCodePresent }`; `linkageFlag && !linkedCodePresent` adds warning `COMPOSITE_LINKAGE_WITHOUT_LINKED_CODE`. `strict: false` (default) keeps legacy records and free-form parameters unchanged. BQA never computes an ISO grade for verifier records.
+
+### 5-5. Closed set and Tier 2.5 binarization (`vision.mjs`)
+- `runVisionCascade({ closedSet: [sha256hex...] })` / `readClosedSet()` rejects decoded payloads outside the allowed list as `NOT_IN_CLOSED_SET` (ok=false, not ambiguous, not a misread). Limitation is fixed in the result: it only rejects unregistered codes and never proves authenticity of a registered code.
+- `binarizeMultiStage()` produces CLAHE-like, adaptive Gaussian, adaptive Mean and Otsu masks. `runBinarizationVote()` (opt-in `binarizationVote: true`, Tier 2.5) adopts a result only when at least 3 of 4 masks agree on (symbology, text, bytes); otherwise `CONFLICTING_BINARIZATION_RESULTS` or no read. No learned detector or product database is used.
+
+### 5-6. Offline verification/observation contracts (`contracts.mjs`)
+- `buildMatchedControlSample()` — seed-reproducible matched-control allocation plan with tolerance-bucketed covariates; counts and exact Clopper–Pearson LCL only (no payload/PII); observational, not causal.
+- `queryMultiLayerStatus()` — layers report `hit | miss | unavailable | timeout | error | not_applicable`; failed/timeout/error/unavailable are never merged into `miss`; `absentEverywhereProven` requires every applicable layer to answer `miss`. Host-provided callbacks are synchronous; the core never performs network calls.
+- `detectLayerDisagreement()` — compares strata sharing covariates (default: all pipe segments except the last) using the one-sided Clopper–Pearson LCL; flags `UNEXPLAINED_READ_RATE_DROP` when the higher stratum LCL exceeds the lower observed rate; always `isIsoGrade: false`.
+- `checkReaderFreshness()` / `generationLadder()` — offline freshness of embedded reader, GS1 release, profile generation, oracle fixture, standards editions and engine label (`fresh | stale | unknown`; `strict: true` blocks, default warns), plus the structured 0.1.0 → 0.2.0 → 0.2.1 synthetic benchmark ladder. No auto-download.
+- **Excluded / roadmap**: PDF/SVG parsing, deep-learning detectors (YOLOv5/YOLOv10), GS1 resolver or BioQ/AstroQ network API calls, physical ISO verifier certification, EPC/DataBar/DotCode, and any code from GPL-3.0 `bashrc2/datamatrix`. Computer Optics 2025 (#32, fast Hough + adaptive grid Data Matrix) and the projection + EWMA grid correction ideas (#58) remain experimental roadmap items without an implementation flag in 0.3.0. No new static controls (B22+) were added.

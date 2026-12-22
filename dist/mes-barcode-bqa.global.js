@@ -1,4 +1,4 @@
-/* mes-barcode-bqa v0.2.1 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
+/* mes-barcode-bqa v0.3.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
 
 (function (globalScope) {
   "use strict";
@@ -14,7 +14,7 @@
  * - Industrial 600 dpi class: 23.6 dots/mm (600 dpi) / 24.0 dots/mm (609.6 dpi)
  */
 
-const BQA_ENGINE_VERSION = "0.2.1";
+const BQA_ENGINE_VERSION = "0.3.0";
 const GS1_RELEASE_DEFAULT = "26.0";
 
 const PRINTER_PROFILES = Object.freeze({
@@ -255,9 +255,56 @@ function code128Capacity(usableWidthMm, dotsPerMm, moduleDots, quietModules = 10
  * and Unified MES Barcode Payload Parser.
  *
  * Preserves leading zeros, preserves 0x1D (GS) variable-length separators,
- * strips & reports AIM Symbology Identifiers (]C1, ]d2, ]Q3, ...),
+ * strips & reports AIM Symbology Identifiers (]C1, ]d2, ]Q3, ]e0, ...),
  * validates Mod-10 check digits (GTIN/SSCC/GLN) and YYMMDD date AIs (11-17).
  */
+
+/**
+ * AIM symbology identifier table (subset used by BQA). `gs1: true` marks the
+ * identifiers whose data uses the GS1 element-string grammar. Unknown
+ * identifiers and non-GS1 identifiers are still rejected by the GS1 parser
+ * with GS1_INVALID_AIM_PREFIX, preserving v0.2.1 behavior.
+ */
+const AIM_IDENTIFIERS = Object.freeze([
+  Object.freeze({ prefix: "]C0", symbology: "CODE128", gs1: false, label: "Code 128" }),
+  Object.freeze({ prefix: "]C1", symbology: "GS1_128", gs1: true, label: "GS1-128" }),
+  Object.freeze({ prefix: "]C2", symbology: "CODE128", gs1: false, label: "Code 128" }),
+  Object.freeze({ prefix: "]A0", symbology: "CODE39", gs1: false, label: "Code 39" }),
+  Object.freeze({ prefix: "]A1", symbology: "CODE39", gs1: false, label: "Code 39 check character transmitted" }),
+  Object.freeze({ prefix: "]I0", symbology: "ITF14", gs1: false, label: "Interleaved 2 of 5" }),
+  Object.freeze({ prefix: "]I1", symbology: "ITF14", gs1: false, label: "Interleaved 2 of 5 check character transmitted" }),
+  Object.freeze({ prefix: "]E0", symbology: "EAN13", gs1: false, label: "EAN-13 / UPC-A" }),
+  Object.freeze({ prefix: "]E4", symbology: "EAN13", gs1: false, label: "EAN-8" }),
+  Object.freeze({ prefix: "]d1", symbology: "DATAMATRIX", gs1: false, label: "Data Matrix ECC200 (non-GS1)" }),
+  Object.freeze({ prefix: "]d2", symbology: "GS1_DATAMATRIX", gs1: true, label: "GS1 Data Matrix" }),
+  Object.freeze({ prefix: "]Q0", symbology: "QR", gs1: false, label: "QR Code" }),
+  Object.freeze({ prefix: "]Q1", symbology: "QR", gs1: false, label: "QR Code" }),
+  Object.freeze({ prefix: "]Q2", symbology: "QR", gs1: false, label: "QR Code" }),
+  Object.freeze({ prefix: "]Q3", symbology: "GS1_QR", gs1: true, label: "GS1 QR Code" }),
+  Object.freeze({ prefix: "]e0", symbology: "GS1_QR", gs1: true, label: "GS1 QR Code" }),
+  Object.freeze({ prefix: "]z0", symbology: "AZTEC", gs1: false, label: "Aztec Code" }),
+  Object.freeze({ prefix: "]z1", symbology: "AZTEC", gs1: false, label: "Aztec Code" }),
+  Object.freeze({ prefix: "]P0", symbology: "PDF417", gs1: false, label: "PDF417" }),
+  Object.freeze({ prefix: "]P1", symbology: "PDF417", gs1: false, label: "MicroPDF417" }),
+  Object.freeze({ prefix: "]L0", symbology: "PDF417", gs1: false, label: "PDF417" }),
+]);
+
+const AIM_IDENTIFIER_MAP = new Map(AIM_IDENTIFIERS.map((entry) => [entry.prefix, entry]));
+
+/** Returns the AIM identifier metadata for a 3-character `]xy` prefix, or null. */
+function parseAimIdentifier(prefix) {
+  return typeof prefix === "string" ? AIM_IDENTIFIER_MAP.get(prefix) ?? null : null;
+}
+
+/** True only for AIM identifiers whose payload follows the GS1 element-string grammar. */
+function isGs1AimIdentifier(prefix) {
+  return AIM_IDENTIFIER_MAP.get(prefix)?.gs1 === true;
+}
+
+/** True when the AI is variable-length and therefore requires 0x1D before a following AI. */
+function isGs1VariableLengthAi(ai) {
+  return VARIABLE_AIS.has(ai);
+}
 
 const GS1_PREDEFINED_DATA_LEN = new Map([
   ["00", 18], ["01", 14], ["02", 14], ["03", 14],
@@ -327,7 +374,7 @@ function parseGs1ElementString(raw, { requiredAis = [] } = {}) {
   let aimId = null;
   if (/^\][A-Za-z][0-9A-Za-z]/.test(s)) {
     aimId = s.slice(0, 3);
-    if (!/^\](?:C1|d2|Q3|e0)$/.test(aimId)) throw new Error("GS1_INVALID_AIM_PREFIX");
+    if (!isGs1AimIdentifier(aimId)) throw new Error("GS1_INVALID_AIM_PREFIX");
     s = s.slice(3);
   }
   if (/^\x1d|\x1d$|\x1d\x1d/.test(s)) throw new Error("GS1_INVALID_SEPARATOR");
@@ -412,6 +459,7 @@ function parseMesBarcodePayload(raw, {
   requireGs1 = false,
   requiredAis = [],
   source = "hid",
+  kinds = null,
 } = {}) {
   if (typeof raw !== "string") return { ok: false, kind: "INVALID", code: "NON_STRING_PAYLOAD" };
   // Camera and serial payloads are already framed. A literal leading space
@@ -424,6 +472,30 @@ function parseMesBarcodePayload(raw, {
   const rawHex = [...new TextEncoder().encode(trimmed)]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+
+  // 0) Opt-in GS1 Digital Link URI parsing (default kinds unchanged).
+  if (Array.isArray(kinds) && kinds.includes("GS1_DIGITAL_LINK") && /^https?:\/\//i.test(trimmed)) {
+    const dl = parseGs1DigitalLink(trimmed);
+    if (!dl.ok) {
+      return { ok: false, kind: "GS1_DIGITAL_LINK_ERROR", code: dl.code, raw: trimmed, rawHex };
+    }
+    return {
+      ok: true,
+      kind: "GS1_DIGITAL_LINK",
+      raw: trimmed,
+      rawHex,
+      aimId: null,
+      format: dl.format,
+      fields: dl.fields,
+      byAi: dl.byAi,
+      canonicalElementString: dl.canonicalElementString,
+      gtin: dl.byAi["01"] ?? null,
+      lotId: dl.byAi["10"] ?? null,
+      serialNo: dl.byAi["21"] ?? null,
+      itemCode: dl.byAi["240"] ?? dl.byAi["241"] ?? dl.byAi["01"] ?? null,
+      orderNo: dl.byAi["400"] ?? null,
+    };
+  }
 
   // 1) GS1 detection (explicit AIM ID or embedded 0x1D)
   const looksExplicitGs1 = /^\](C1|d2|Q3|e0)/.test(trimmed) || trimmed.includes("\x1d");
@@ -535,6 +607,195 @@ function parseMesBarcodePayload(raw, {
     aimId,
     token: body,
   };
+}
+
+// === lib/core/digital-link.mjs ===
+/**
+ * Opt-in GS1 Digital Link URI parser (v0.3.0):
+ * - Offline-first, deterministic: no resolver/network call is ever made.
+ * - Supports the standard path form (`/01/<gtin>/10/<lot>?17=<date>`) and the
+ *   compressed query-only form (`?01=<gtin>&10=<lot>&17=<date>`).
+ * - Reuses parseGs1ElementString() for Mod-10 check digits, YYMMDD dates,
+ *   required AIs, duplicate AI rejection and the GS1 character set.
+ * - AI processing is order-independent: the canonical element string sorts AIs
+ *   numerically and inserts 0x1D after every variable-length AI that is not last.
+ * - Failures return explicit DL_* error codes.
+ */
+
+const PRIMARY_KEYS = new Set(["00", "01", "253", "255", "401", "402", "414", "415", "417"]);
+
+function fail(code, extra = {}) {
+  return { ok: false, code, resolverCalled: false, offlineFirst: true, ...extra };
+}
+
+function decodeComponent(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+function parseQuery(query) {
+  const pairs = [];
+  if (!query) return { ok: true, pairs };
+  for (const part of query.split("&")) {
+    if (part === "") continue;
+    const eq = part.indexOf("=");
+    if (eq <= 0) return { ok: false, code: "DL_INVALID_QUERY" };
+    const ai = decodeComponent(part.slice(0, eq));
+    const value = decodeComponent(part.slice(eq + 1));
+    if (ai === null || value === null) return { ok: false, code: "DL_INVALID_ENCODING" };
+    if (!/^\d{2,4}$/.test(ai)) return { ok: false, code: "DL_INVALID_AI_KEY" };
+    pairs.push({ ai, value });
+  }
+  return { ok: true, pairs };
+}
+
+function sortPairs(pairs) {
+  return [...pairs].sort((a, b) => Number(a.ai) - Number(b.ai) || a.ai.localeCompare(b.ai));
+}
+
+function buildElementString(pairs) {
+  const sorted = sortPairs(pairs);
+  let out = "";
+  for (let i = 0; i < sorted.length; i++) {
+    const { ai, value } = sorted[i];
+    out += ai + value;
+    if (i < sorted.length - 1 && isGs1VariableLengthAi(ai)) out += "\x1d";
+  }
+  return { elementString: out, sorted };
+}
+
+function encodeValue(value) {
+  // Encode characters that are not unreserved in a URI path/query segment.
+  return encodeURIComponent(value).replace(/%2D/gi, "-").replace(/%2E/gi, ".").replace(/%5F/gi, "_").replace(/%7E/gi, "~");
+}
+
+/**
+ * Parses a GS1 Digital Link URI locally.
+ *
+ * @param {string} input
+ * @param {object} [options]
+ * @param {"auto"|boolean} [options.compressed="auto"]
+ * @param {boolean} [options.requireHttps=false]
+ * @returns {object} { ok, format, fields, byAi, canonicalElementString, gtin, lotId,
+ *   serialNo, itemCode, orderNo, primaryKey, resolverCalled:false, offlineFirst:true } or { ok:false, code }
+ */
+function parseGs1DigitalLink(input, { compressed = "auto", requireHttps = false } = {}) {
+  if (typeof input !== "string" || input.trim().length === 0) return fail("DL_INVALID_URI");
+  if (!["auto", true, false].includes(compressed)) return fail("DL_INVALID_COMPRESSED_OPTION");
+  const text = input.trim();
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return fail("DL_INVALID_URI");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return fail("DL_INVALID_SCHEME");
+  if (requireHttps && url.protocol !== "https:") return fail("DL_HTTPS_REQUIRED");
+  if (url.username || url.password) return fail("DL_CREDENTIALS_NOT_ALLOWED");
+  if (url.hash) return fail("DL_FRAGMENT_NOT_ALLOWED");
+
+  const rawPath = url.pathname.replace(/^\/+|\/+$/g, "");
+  const pathSegments = rawPath === "" ? [] : rawPath.split("/");
+  if (pathSegments.length % 2 !== 0) return fail("DL_INVALID_PATH");
+  const pathPairs = [];
+  for (let i = 0; i < pathSegments.length; i += 2) {
+    const ai = decodeComponent(pathSegments[i]);
+    const value = decodeComponent(pathSegments[i + 1]);
+    if (ai === null || value === null) return fail("DL_INVALID_ENCODING");
+    if (!/^\d{2,4}$/.test(ai)) return fail("DL_INVALID_AI_KEY");
+    pathPairs.push({ ai, value });
+  }
+  const queryResult = parseQuery(url.search.startsWith("?") ? url.search.slice(1) : url.search);
+  if (!queryResult.ok) return fail(queryResult.code);
+
+  let format;
+  if (pathPairs.length === 0) {
+    if (queryResult.pairs.length === 0) return fail("DL_EMPTY");
+    format = "digital-link-compressed";
+  } else {
+    format = "digital-link";
+  }
+  if (compressed === true && format !== "digital-link-compressed") return fail("DL_NOT_COMPRESSED");
+  if (compressed === false && format === "digital-link-compressed") return fail("DL_COMPRESSED_NOT_ALLOWED");
+
+  const all = [...pathPairs, ...queryResult.pairs];
+  if (all.length === 0) return fail("DL_EMPTY");
+  const seen = new Set();
+  for (const { ai } of all) {
+    if (seen.has(ai)) return fail(`DL_DUPLICATE_AI:${ai}`);
+    seen.add(ai);
+  }
+  const primary = all.find((pair) => PRIMARY_KEYS.has(pair.ai));
+  if (!primary) return fail("DL_PRIMARY_KEY_REQUIRED");
+  const primaryAi = primary.ai;
+
+  const { elementString, sorted } = buildElementString(all);
+  let parsed;
+  try {
+    parsed = parseGs1ElementString(elementString);
+  } catch (err) {
+    const code = err instanceof Error ? err.message.replace(/^GS1_/, "DL_") : "DL_PARSE_ERROR";
+    return fail(code, { canonicalElementString: elementString });
+  }
+  const byAi = parsed.byAi;
+  return {
+    ok: true,
+    format,
+    fields: parsed.fields,
+    byAi,
+    canonicalElementString: elementString,
+    gtin: byAi["01"] ?? null,
+    lotId: byAi["10"] ?? null,
+    serialNo: byAi["21"] ?? null,
+    itemCode: byAi["240"] ?? byAi["241"] ?? byAi["01"] ?? null,
+    orderNo: byAi["400"] ?? null,
+    primaryKey: primaryAi,
+    resolverCalled: false,
+    offlineFirst: true,
+  };
+}
+
+/**
+ * Builds a deterministic GS1 Digital Link URI from an element string or an
+ * object carrying `byAi`/`fields`/`canonicalElementString`. AIs are sorted
+ * numerically with the primary key first, matching parseGs1DigitalLink().
+ */
+function buildGs1DigitalLink(input, { origin = "https://example.com", compressed = false } = {}) {
+  let byAi;
+  if (typeof input === "string") {
+    if (/^https?:\/\//i.test(input)) {
+      const parsed = parseGs1DigitalLink(input);
+      if (!parsed.ok) throw new Error(parsed.code);
+      byAi = parsed.byAi;
+    } else {
+      const parsed = parseGs1ElementString(input);
+      byAi = parsed.byAi;
+    }
+  } else if (input && typeof input === "object") {
+    if (input.byAi && typeof input.byAi === "object") byAi = input.byAi;
+    else if (typeof input.canonicalElementString === "string") byAi = parseGs1ElementString(input.canonicalElementString).byAi;
+  }
+  if (!byAi) throw new Error("DL_INVALID_BUILD_INPUT");
+  const pairs = Object.entries(byAi).map(([ai, value]) => ({ ai, value: String(value) }));
+  if (!pairs.length) throw new Error("DL_EMPTY");
+  const sorted = sortPairs(pairs);
+  let primaryIdx = sorted.findIndex((p) => PRIMARY_KEYS.has(p.ai));
+  if (primaryIdx < 0) throw new Error("DL_PRIMARY_KEY_REQUIRED");
+  if (primaryIdx > 0) {
+    const [primary] = sorted.splice(primaryIdx, 1);
+    sorted.unshift(primary);
+  }
+  const base = origin.replace(/\/+$/, "");
+  if (compressed) {
+    const query = sorted.map(({ ai, value }) => `${ai}=${encodeValue(value)}`).join("&");
+    return `${base}?${query}`;
+  }
+  const [primary, ...rest] = sorted;
+  const path = [`${primary.ai}/${encodeValue(primary.value)}`, ...rest.map(({ ai, value }) => `${ai}/${encodeValue(value)}`)];
+  return `${base}/${path.join("/")}`;
 }
 
 // === lib/core/code128.mjs ===
@@ -2898,6 +3159,7 @@ async function validateAndApproveLabel({
   requireSymbology = false,
   runDegradations = false,
   maxNoReads = null,
+  payloadFormat = "auto",
 } = {}) {
   const printer = getPrinterProfile(printerProfileId);
   const label = customLabelSpec ?? getLabelSpec(labelSpecId);
@@ -2931,6 +3193,31 @@ async function validateAndApproveLabel({
   if (!sst.symbologies.includes(symbology)) reasonCodes.push("SST_SYMBOLOGY_MISMATCH");
   if (!payload.isWellFormed()) reasonCodes.push("INVALID_UNICODE_PAYLOAD");
   if (payload.length > 4096) reasonCodes.push("PAYLOAD_LIMIT_EXCEEDED");
+
+  // Opt-in GS1 Digital Link payload format (default "auto" keeps payload byte-for-byte).
+  let encodingPayload = payload;
+  let digitalLinkInfo = null;
+  if (payloadFormat !== "auto") {
+    if (payloadFormat === "digital-link") {
+      if (symbology !== "GS1_DATAMATRIX") {
+        reasonCodes.push("DIGITAL_LINK_FORMAT_UNSUPPORTED");
+      } else {
+        const dl = parseGs1DigitalLink(payload);
+        if (!dl.ok) {
+          reasonCodes.push(dl.code);
+        } else {
+          encodingPayload = dl.canonicalElementString;
+          digitalLinkInfo = {
+            originalDigitalLink: payload,
+            canonicalElementString: dl.canonicalElementString,
+            format: dl.format,
+          };
+        }
+      }
+    } else {
+      reasonCodes.push("INVALID_PAYLOAD_FORMAT");
+    }
+  }
   if (typeof runDegradations !== "boolean" || (maxNoReads !== null &&
       (!Number.isInteger(maxNoReads) || maxNoReads < 0 || maxNoReads > 13))) {
     reasonCodes.push("INVALID_STRESS_POLICY");
@@ -2942,13 +3229,13 @@ async function validateAndApproveLabel({
   const isGs1 = symbology === "GS1_128" || symbology === "GS1_DATAMATRIX";
   if (!isGs1 && (requireGs1 || requiredAis?.length)) reasonCodes.push("GS1_SYMBOLOGY_REQUIRED");
   if (isGs1) {
-    if (/^\][A-Za-z][0-9A-Za-z]/.test(payload)) {
+    if (/^\][A-Za-z][0-9A-Za-z]/.test(encodingPayload)) {
       reasonCodes.push("GS1_AIM_PREFIX_NOT_ALLOWED_IN_ENCODER");
     } else {
       try {
-        const gs1 = parseGs1ElementString(payload, { requiredAis });
+        const gs1 = parseGs1ElementString(encodingPayload, { requiredAis });
         parsedGs1Fields = gs1.fields;
-        if (symbology === "GS1_128" && payload.replace(/\x1d/g, "").length > 48) reasonCodes.push("GS1_128_TOO_LONG");
+        if (symbology === "GS1_128" && encodingPayload.replace(/\x1d/g, "").length > 48) reasonCodes.push("GS1_128_TOO_LONG");
       } catch (err) {
         reasonCodes.push(err.message);
       }
@@ -2984,7 +3271,7 @@ async function validateAndApproveLabel({
   if (reasonCodes.length === 0) {
     try {
       if (symbology === "CODE128" || symbology === "GS1_128") {
-        encoded = encodeCode128Optimal(payload, { gs1: symbology === "GS1_128" });
+        encoded = encodeCode128Optimal(encodingPayload, { gs1: symbology === "GS1_128" });
         decoders = [
           async (b, w, h) => decodeCode128TDistance(b, w, h, { strictQuietZone: true }),
           async (b, w, h) => decodeCode128Naive(b, w, h),
@@ -3008,7 +3295,7 @@ async function validateAndApproveLabel({
         decoders = [async (b, w, h) => verifyQrBitmap(b, w, h), ...extraDecoders];
         decoderNames.push("bqa-qr-rs-verifier");
       } else if (symbology === "DATAMATRIX" || symbology === "GS1_DATAMATRIX") {
-        encoded = encodeDataMatrix(payload, { gs1: symbology === "GS1_DATAMATRIX" });
+        encoded = encodeDataMatrix(encodingPayload, { gs1: symbology === "GS1_DATAMATRIX" });
         decoders = [async (b, w, h) => verifyDataMatrixBitmap(b, w, h), ...extraDecoders];
         decoderNames.push("bqa-datamatrix-rs-verifier");
       } else {
@@ -3036,11 +3323,11 @@ async function validateAndApproveLabel({
     if (sstPresetId != null || !["CODE128", "GS1_128"].includes(symbology)) return null;
     const usableW = label.widthMm - 2 * (label.marginMm ?? 0);
     const usableH = label.heightMm - 2 * (label.marginMm ?? 0);
-    const isAscii = /^[\x00-\x7f]*$/.test(payload);
+    const isAscii = /^[\x00-\x7f]*$/.test(encodingPayload);
     if (!isAscii) {
       if (isGs1) return null;
       const qr = planQrSymbol({
-        payloadBytes: new TextEncoder().encode(payload).length,
+        payloadBytes: new TextEncoder().encode(encodingPayload).length,
         dotsPerMm: printer.dotsPerMm,
         usableWmm: usableW,
         usableHmm: usableH,
@@ -3051,7 +3338,7 @@ async function validateAndApproveLabel({
       return null;
     }
     const dm = planDataMatrixSymbol({
-      payload,
+      payload: encodingPayload,
       dotsPerMm: printer.dotsPerMm,
       usableWmm: usableW,
       usableHmm: usableH,
@@ -3079,7 +3366,7 @@ async function validateAndApproveLabel({
   const isLinear = encoded.symbols.kind === "linear";
   const effBarHmm = isLinear ? (barHeightMm ?? Math.max(sst.minBarHmm || 12.7, 12.7)) : 0;
   const barHeightDots = isLinear ? mmToDotsCeil(effBarHmm, printer.dotsPerMm) : 0;
-  const expectedBytes = new TextEncoder().encode(payload);
+  const expectedBytes = new TextEncoder().encode(encodingPayload);
   const defaultHri = parsedGs1Fields
     ? parsedGs1Fields.map(f => "(" + f.ai + ")" + f.value).join("")
     : payload;
@@ -3170,6 +3457,7 @@ async function validateAndApproveLabel({
         svg,
         pngDataUrl,
         bitmap: approved.bitmap,
+        ...(digitalLinkInfo ? { digitalLink: digitalLinkInfo } : {}),
       }),
     };
     if (runDegradations || maxNoReads !== null) {
@@ -3743,6 +4031,392 @@ function buildApprovedPrinterJob(result, {
     if (emitZpl) out.zplHri=nativeCaption && out.zplFormat==="NATIVE" ? "FIRMWARE" : "SEPARATE_LAYOUT";
   }
   return out;
+}
+
+// === lib/core/artwork.mjs ===
+/**
+ * Opt-in artwork pre-check (v0.3.0):
+ * - Approximate 660 nm red-light contrast from sRGB R-channel linearization
+ *   (model: "srgb-r-channel-approx-660nm"; not a spectrometer or verifier)
+ * - Geometry measurement from a binary/grayscale artwork (quiet zone in modules,
+ *   bar height, module X size, margins)
+ * - Predicted ISO/IEC 15416:2025 (linear) / 15415:2024 (2D) grade with
+ *   `predicted: true` and `isCertification: false` forced on every result.
+ *   A prediction can never be stored as an ISO verifier record.
+ * - Sub-pixel phase sampling helper used by the opt-in phase sweep.
+ *
+ * Pure JS, zero dependencies, isomorphic. The default approval/print path never
+ * calls this module.
+ */
+
+const ARTWORK_MODEL = "srgb-r-channel-approx-660nm";
+const ARTWORK_NOTICE =
+  "Artwork pre-check only. Predicted values are not an ISO/IEC 15416/15415 grade and cannot replace a calibrated verifier.";
+
+/**
+ * sRGB transfer function -> linear light reflectance (0..1).
+ * The red channel is a first-order approximation of 660 nm illumination.
+ */
+function srgbToLinear(channel) {
+  if (!Number.isFinite(channel) || channel < 0 || channel > 255) throw new Error("INVALID_SRGB_CHANNEL");
+  const v = channel / 255;
+  return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+}
+
+function artworkPercentile(sorted, p) {
+  if (!sorted.length) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))));
+  return sorted[idx];
+}
+
+function otsuThreshold(hist, total) {
+  let sum = 0;
+  for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sumB = 0;
+  let wB = 0;
+  let best = 0;
+  let threshold = 127;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (wB === 0) continue;
+    const wF = total - wB;
+    if (wF === 0) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB;
+    const mF = (sum - sumB) / wF;
+    const between = wB * wF * (mB - mF) * (mB - mF);
+    if (between > best) {
+      best = between;
+      threshold = t;
+    }
+  }
+  return threshold;
+}
+
+function estimateModulePx(ink, width, height, bbox, inkValue) {
+  const runs = [];
+  const rows = [];
+  const step = Math.max(1, Math.floor((bbox.y1 - bbox.y0 + 1) / 12));
+  for (let y = bbox.y0 + Math.floor(step / 2); y <= bbox.y1; y += step) rows.push(y);
+  for (const y of rows) {
+    let run = 1;
+    let prev = ink[y * width + bbox.x0] === inkValue;
+    for (let x = bbox.x0 + 1; x <= bbox.x1; x++) {
+      const cur = ink[y * width + x] === inkValue;
+      if (cur === prev) run++;
+      else {
+        runs.push(run);
+        run = 1;
+        prev = cur;
+      }
+    }
+    runs.push(run);
+  }
+  if (runs.length < 4) return null;
+  runs.sort((a, b) => a - b);
+  // The narrowest common run is one module. Use a low percentile rather than
+  // the absolute minimum so a single noisy pixel cannot collapse the estimate.
+  return Math.max(1, artworkPercentile(runs, 0.15));
+}
+
+function gradeFromContrast(value, thresholds) {
+  const [a, b, c, d] = thresholds;
+  if (value >= a) return 4;
+  if (value >= b) return 3 + (value - b) / (a - b);
+  if (value >= c) return 2 + (value - c) / (b - c);
+  if (value >= d) return 1 + (value - d) / (c - d);
+  return Math.max(0, (value / d));
+}
+
+function letterFromGrade(grade) {
+  if (grade >= 3.5) return "A";
+  if (grade >= 2.5) return "B";
+  if (grade >= 1.5) return "C";
+  if (grade >= 0.5) return "D";
+  return "F";
+}
+
+function round1(v) {
+  return Math.round(v * 10) / 10;
+}
+
+/**
+ * Analyzes an artwork image without modifying or certifying it.
+ *
+ * @param {object} input
+ * @param {Uint8Array|Uint8ClampedArray} input.pixels RGBA (4*w*h, normal sRGB)
+ *   or grayscale (w*h, BQA convention: 255 = dark ink, 0 = paper)
+ * @param {number} input.width
+ * @param {number} input.height
+ * @param {number} [input.dotsPerMm=8]
+ * @param {string} [input.symbology] optional symbology for requirement lookup
+ * @param {number} [input.moduleDots] optional known module pitch in dots
+ * @param {number} [input.minQuietModules] override quiet zone requirement
+ * @param {number} [input.minBarHmm] override linear minimum bar height mm
+ * @param {number} [input.wavelengthNm=660]
+ */
+function analyzeArtwork({
+  pixels,
+  width,
+  height,
+  dotsPerMm = 8,
+  symbology = null,
+  moduleDots = null,
+  minQuietModules = null,
+  minBarHmm = null,
+  wavelengthNm = 660,
+} = {}) {
+  if (!(pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray) ||
+      !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 || width * height > 4_000_000 ||
+      (pixels.length !== width * height && pixels.length !== width * height * 4)) {
+    throw new Error("INVALID_ARTWORK_INPUT");
+  }
+  if (!Number.isFinite(dotsPerMm) || dotsPerMm <= 0) throw new Error("INVALID_ARTWORK_DOTS_PER_MM");
+  if (!Number.isFinite(wavelengthNm) || wavelengthNm <= 0) throw new Error("INVALID_WAVELENGTH");
+
+  const isRgba = pixels.length === width * height * 4;
+  const total = width * height;
+  const gray = new Uint8Array(total); // BQA convention: 255 = dark ink
+  const lin = new Float32Array(total);
+  const hist = new Uint32Array(256);
+  for (let i = 0, p = 0; i < total; i++, p += isRgba ? 4 : 1) {
+    if (isRgba) {
+      const r = pixels[p];
+      const g = pixels[p + 1];
+      const b = pixels[p + 2];
+      const lum = (r + (g << 1) + b) >> 2;
+      gray[i] = 255 - lum;
+      lin[i] = srgbToLinear(r);
+    } else {
+      const v = pixels[p];
+      gray[i] = v;
+      lin[i] = srgbToLinear(255 - v);
+    }
+    hist[gray[i]]++;
+  }
+
+  // Reflectance percentiles with a 5% trim on each end.
+  const sorted = Float32Array.from(lin).sort();
+  const inkReflectance = artworkPercentile(sorted, 0.05);
+  const paperReflectance = artworkPercentile(sorted, 0.95);
+  const symbolContrast = Math.max(0, paperReflectance - inkReflectance);
+  const printContrastRatio = paperReflectance + inkReflectance > 0
+    ? symbolContrast / (paperReflectance + inkReflectance)
+    : 0;
+  const minContrastRequired = 0.20;
+  const contrastPasses = symbolContrast >= minContrastRequired;
+  const contrast = {
+    model: ARTWORK_MODEL,
+    wavelengthNm,
+    inkReflectance: Number(inkReflectance.toFixed(4)),
+    paperReflectance: Number(paperReflectance.toFixed(4)),
+    symbolContrast: Number(symbolContrast.toFixed(4)),
+    symbolContrastPct: Number((symbolContrast * 100).toFixed(2)),
+    printContrastRatio: Number(printContrastRatio.toFixed(4)),
+    minContrastRequired,
+    passesMinContrast: contrastPasses,
+    notice: "Approximate R-channel reflectance; actual spectral response requires a calibrated 660 nm verifier.",
+  };
+
+  // Binarize for geometry.
+  const grayThreshold = otsuThreshold(hist, total);
+  const ink = new Uint8Array(total);
+  const inkValue = 255;
+  let x0 = width, y0 = height, x1 = -1, y1 = -1, inkCount = 0;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      if (gray[row + x] > grayThreshold) {
+        ink[row + x] = inkValue;
+        inkCount++;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+
+  let geometry = null;
+  const findings = [];
+  const is2D = symbology != null && /QR|DATAMATRIX/i.test(symbology);
+  const isLinear = symbology != null && !is2D;
+  const requiredQuiet = minQuietModules != null
+    ? minQuietModules
+    : (symbology && /QR/i.test(symbology) ? 4 : (is2D ? 1 : (isLinear ? 10 : 1)));
+
+  if (inkCount > 0) {
+    const bbox = { x0, y0, x1, y1, widthPx: x1 - x0 + 1, heightPx: y1 - y0 + 1 };
+    const modulePx = moduleDots != null && Number.isFinite(moduleDots) && moduleDots > 0
+      ? moduleDots
+      : estimateModulePx(ink, width, height, bbox, inkValue);
+    const qLeftPx = x0;
+    const qRightPx = width - 1 - x1;
+    const qTopPx = y0;
+    const qBottomPx = height - 1 - y1;
+    const toModules = (px) => (modulePx ? Number((px / modulePx).toFixed(2)) : null);
+    const barHeightMm = Number((bbox.heightPx / dotsPerMm).toFixed(4));
+    geometry = {
+      bboxPx: bbox,
+      modulePx: modulePx ?? null,
+      moduleSource: moduleDots != null ? "provided" : "measured",
+      xSizeMm: modulePx ? Number((modulePx / dotsPerMm).toFixed(4)) : null,
+      barHeightPx: bbox.heightPx,
+      barHeightMm,
+      quietZone: {
+        leftModules: toModules(qLeftPx),
+        rightModules: toModules(qRightPx),
+        topModules: toModules(qTopPx),
+        bottomModules: toModules(qBottomPx),
+        leftMm: Number((qLeftPx / dotsPerMm).toFixed(4)),
+        rightMm: Number((qRightPx / dotsPerMm).toFixed(4)),
+        requiredModules: requiredQuiet,
+      },
+      margins: {
+        leftMm: Number((qLeftPx / dotsPerMm).toFixed(4)),
+        rightMm: Number((qRightPx / dotsPerMm).toFixed(4)),
+        topMm: Number((qTopPx / dotsPerMm).toFixed(4)),
+        bottomMm: Number((qBottomPx / dotsPerMm).toFixed(4)),
+      },
+    };
+    if (modulePx) {
+      if (qLeftPx / modulePx + 0.25 < requiredQuiet) {
+        findings.push({
+          code: "QUIET_ZONE_TOO_SMALL:LEFT", severity: "P0",
+          detail: `Left quiet zone ~${(qLeftPx / modulePx).toFixed(2)} modules < required ${requiredQuiet}.`,
+        });
+      }
+      if (qRightPx / modulePx + 0.25 < requiredQuiet) {
+        findings.push({
+          code: "QUIET_ZONE_TOO_SMALL:RIGHT", severity: "P0",
+          detail: `Right quiet zone ~${(qRightPx / modulePx).toFixed(2)} modules < required ${requiredQuiet}.`,
+        });
+      }
+    } else {
+      findings.push({ code: "MODULE_SIZE_UNESTIMABLE", severity: "P1", detail: "Insufficient run lengths to estimate module pitch." });
+    }
+    if (isLinear || (minBarHmm != null && !is2D)) {
+      const requiredH = minBarHmm != null ? minBarHmm : 12.7;
+      if (barHeightMm < requiredH - 1e-6) {
+        findings.push({
+          code: "BAR_HEIGHT_BELOW_MIN", severity: "P1",
+          detail: `Bar height ${barHeightMm.toFixed(2)} mm < ${requiredH.toFixed(2)} mm.`,
+        });
+      }
+    }
+  } else {
+    findings.push({ code: "NO_INK_FOUND", severity: "P0", detail: "No ink pixels were detected." });
+  }
+
+  if (!contrastPasses) {
+    findings.push({
+      code: "LOW_660NM_CONTRAST", severity: "P0",
+      detail: `Approximate 660 nm symbol contrast ${(symbolContrast * 100).toFixed(1)}% < ${minContrastRequired * 100}%.`,
+    });
+  }
+
+  let grade = null;
+  if (inkCount > 0) {
+    // Predicted modulation: local row contrast relative to global contrast.
+    let modulationSum = 0;
+    let modulationRows = 0;
+    if (geometry?.bboxPx) {
+      const b = geometry.bboxPx;
+      const step = Math.max(1, Math.floor(b.heightPx / 12));
+      for (let y = b.y0 + Math.floor(step / 2); y <= b.y1; y += step) {
+        let mn = 1, mx = 0;
+        for (let x = b.x0; x <= b.x1; x++) {
+          const v = lin[y * width + x];
+          if (v < mn) mn = v;
+          if (v > mx) mx = v;
+        }
+        modulationSum += (mx - mn);
+        modulationRows++;
+      }
+    }
+    const localContrast = modulationRows ? modulationSum / modulationRows : symbolContrast;
+    const modulation = symbolContrast > 1e-6 ? Math.max(0, Math.min(1, localContrast / symbolContrast)) : 0;
+    const qzOk = geometry?.quietZone?.leftModules != null &&
+      geometry.quietZone.leftModules + 0.25 >= requiredQuiet &&
+      geometry.quietZone.rightModules + 0.25 >= requiredQuiet;
+
+    const contrastGrade = gradeFromContrast(symbolContrast, [0.70, 0.55, 0.40, 0.20]);
+    const modulationGrade = gradeFromContrast(modulation, [0.60, 0.45, 0.30, 0.15]);
+    const quietGrade = qzOk ? 4 : 1;
+    const overall = round1(Math.min(contrastGrade, modulationGrade, quietGrade));
+    const standard = is2D ? "ISO/IEC 15415:2024" : "ISO/IEC 15416:2025";
+    grade = {
+      standard,
+      predicted: true,
+      isCertification: false,
+      overallGrade: overall,
+      letterGrade: letterFromGrade(overall),
+      parameters: is2D
+        ? { symbolContrast: Number(symbolContrast.toFixed(4)), modulation: Number(modulation.toFixed(4)), fixedPatternDamage: quietGrade }
+        : { symbolContrast: Number(symbolContrast.toFixed(4)), edgeContrast: Number(symbolContrast.toFixed(4)), modulation: Number(modulation.toFixed(4)), defects: quietGrade, decodability: modulationGrade },
+      model: "simplified-artwork-heuristic",
+      notice: ARTWORK_NOTICE,
+    };
+  }
+
+  return {
+    predicted: true,
+    isCertification: false,
+    model: ARTWORK_MODEL,
+    wavelengthNm,
+    contrast,
+    geometry,
+    grade,
+    findings,
+    notice: ARTWORK_NOTICE,
+  };
+}
+
+/**
+ * Generates sub-pixel shifted samples by bilinear resampling.
+ * Returns `{ phase, gray, width, height }` entries; phase 0 is a copy.
+ */
+function sampleAtPhases(gray, width, height, { phases = [0, 0.25, 0.5, 0.75], axis = "xy" } = {}) {
+  if (!(gray instanceof Uint8Array || gray instanceof Uint8ClampedArray) ||
+      !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 || gray.length !== width * height) {
+    throw new Error("INVALID_PHASE_INPUT");
+  }
+  if (!Array.isArray(phases) || phases.length === 0 ||
+      !phases.every((p) => Number.isFinite(p) && p >= 0 && p < 1)) {
+    throw new Error("INVALID_PHASE_VALUES");
+  }
+  if (!["x", "y", "xy"].includes(axis)) throw new Error("INVALID_PHASE_AXIS");
+  return phases.map((phase) => {
+    if (phase === 0) return { phase, gray: Uint8Array.from(gray), width, height };
+    const dx = axis === "y" ? 0 : phase;
+    const dy = axis === "x" ? 0 : phase;
+    const out = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) {
+      const sy = y - dy;
+      const y0 = Math.floor(sy);
+      const fy = sy - y0;
+      for (let x = 0; x < width; x++) {
+        const sx = x - dx;
+        const x0 = Math.floor(sx);
+        const fx = sx - x0;
+        // Sample at (x - dx, y - dy) with edge clamping.
+        const cx0 = x0 < 0 ? 0 : (x0 >= width ? width - 1 : x0);
+        const cx1 = x0 + 1 < 0 ? 0 : (x0 + 1 >= width ? width - 1 : x0 + 1);
+        const cy0 = y0 < 0 ? 0 : (y0 >= height ? height - 1 : y0);
+        const cy1 = y0 + 1 < 0 ? 0 : (y0 + 1 >= height ? height - 1 : y0 + 1);
+        const v00 = gray[cy0 * width + cx0];
+        const v10 = gray[cy0 * width + cx1];
+        const v01 = gray[cy1 * width + cx0];
+        const v11 = gray[cy1 * width + cx1];
+        const top = v00 * (1 - fx) + v10 * fx;
+        const bottom = v01 * (1 - fx) + v11 * fx;
+        out[y * width + x] = Math.round(top * (1 - fy) + bottom * fy);
+      }
+    }
+    return { phase, gray: out, width, height };
+  });
 }
 
 // === lib/core/degradations.mjs ===
@@ -5018,9 +5692,302 @@ class FrameConsensusGate {
   }
 }
 
+// --- 5b. Opt-in Tier 2.5: Multi-Stage Adaptive Binarization Vote & Closed Set ---
+
+const CLOSED_SET_LIMITATION =
+  "목록 밖 코드 거부만 수행하며, 목록에 잘못 등록된 코드의 진위·정품 여부는 증명하지 않습니다.";
+
+const BINARIZATION_METHODS = Object.freeze(["clahe", "adaptiveGaussian", "adaptiveMean", "otsu"]);
+
+function otsuFromHistogram(hist, total) {
+  let sum = 0;
+  for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sumB = 0, wB = 0, best = -1, threshold = 127;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (wB === 0) continue;
+    const wF = total - wB;
+    if (wF === 0) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB;
+    const mF = (sum - sumB) / wF;
+    const between = wB * wF * (mB - mF) * (mB - mF);
+    if (between > best) { best = between; threshold = t; }
+  }
+  return threshold;
+}
+
+function integralImage(gray, w, h) {
+  const integral = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let rowSum = 0;
+    for (let x = 0; x < w; x++) {
+      rowSum += gray[y * w + x];
+      integral[(y + 1) * (w + 1) + (x + 1)] = integral[y * (w + 1) + (x + 1)] + rowSum;
+    }
+  }
+  return integral;
+}
+
+function boxMeanAt(integral, w, h, x, y, radius) {
+  const x0 = Math.max(0, x - radius);
+  const y0 = Math.max(0, y - radius);
+  const x1 = Math.min(w - 1, x + radius);
+  const y1 = Math.min(h - 1, y + radius);
+  const stride = w + 1;
+  const sum = integral[(y1 + 1) * stride + (x1 + 1)] - integral[y0 * stride + (x1 + 1)] -
+    integral[(y1 + 1) * stride + x0] + integral[y0 * stride + x0];
+  return sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
+}
+
+function boxBlurFast(gray, w, h, radius) {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let acc = 0, cnt = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const nx = Math.max(0, Math.min(w - 1, x + k));
+        acc += gray[y * w + nx]; cnt++;
+      }
+      tmp[y * w + x] = acc / cnt;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let acc = 0, cnt = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const ny = Math.max(0, Math.min(h - 1, y + k));
+        acc += tmp[ny * w + x]; cnt++;
+      }
+      out[y * w + x] = acc / cnt;
+    }
+  }
+  return out;
+}
+
+function claheEnhanced(gray, w, h, { tileSize, clipLimit = 2.0 } = {}) {
+  const ts = tileSize ?? Math.max(8, Math.round(Math.min(w, h) / 8));
+  const cols = Math.max(1, Math.ceil(w / ts));
+  const rows = Math.max(1, Math.ceil(h / ts));
+  const luts = [];
+  for (let ty = 0; ty < rows; ty++) {
+    for (let tx = 0; tx < cols; tx++) {
+      const hist = new Uint32Array(256);
+      let count = 0;
+      const x0 = tx * ts, y0 = ty * ts;
+      const x1 = Math.min(w, x0 + ts), y1 = Math.min(h, y0 + ts);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) { hist[gray[y * w + x]]++; count++; }
+      }
+      const clip = Math.max(1, Math.floor((clipLimit * count) / 256));
+      let excess = 0;
+      for (let v = 0; v < 256; v++) {
+        if (hist[v] > clip) { excess += hist[v] - clip; hist[v] = clip; }
+      }
+      let i = 0;
+      while (excess > 0 && i < 256 * 4) { hist[i % 256]++; excess--; i++; }
+      const lut = new Uint8Array(256);
+      let acc = 0;
+      let cdfMin = 0;
+      const lutsAcc = [];
+      for (let v = 0; v < 256; v++) { acc += hist[v]; lutsAcc.push(acc); }
+      cdfMin = lutsAcc.find((v) => v > 0) ?? 0;
+      const denom = Math.max(1, count - cdfMin);
+      for (let v = 0; v < 256; v++) {
+        lut[v] = Math.max(0, Math.min(255, Math.round(((lutsAcc[v] - cdfMin) / denom) * 255)));
+      }
+      luts[ty * cols + tx] = lut;
+    }
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const gy = (y + 0.5) / ts - 0.5;
+    const ty0 = Math.max(0, Math.min(rows - 1, Math.floor(gy)));
+    const ty1 = Math.max(0, Math.min(rows - 1, ty0 + 1));
+    const fy = Math.max(0, Math.min(1, gy - ty0));
+    for (let x = 0; x < w; x++) {
+      const gx = (x + 0.5) / ts - 0.5;
+      const tx0 = Math.max(0, Math.min(cols - 1, Math.floor(gx)));
+      const tx1 = Math.max(0, Math.min(cols - 1, tx0 + 1));
+      const fx = Math.max(0, Math.min(1, gx - tx0));
+      const v = gray[y * w + x];
+      const top = luts[ty0 * cols + tx0][v] * (1 - fx) + luts[ty0 * cols + tx1][v] * fx;
+      const bottom = luts[ty1 * cols + tx0][v] * (1 - fx) + luts[ty1 * cols + tx1][v] * fx;
+      out[y * w + x] = Math.round(top * (1 - fy) + bottom * fy);
+    }
+  }
+  return out;
+}
+
+/**
+ * Produces four 1-bit masks (255 = dark ink, 0 = paper, BQA grayscale convention):
+ * CLAHE-like local histogram equalization, adaptive Gaussian (box-blur mean),
+ * adaptive Mean (integral window) and global Otsu.
+ */
+function binarizeMultiStage(gray, width, height, {
+  windowRadius = null,
+  adaptiveC = 10,
+  tileSize = null,
+  clipLimit = 2.0,
+} = {}) {
+  if (!(gray instanceof Uint8Array || gray instanceof Uint8ClampedArray) ||
+      !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 || gray.length !== width * height) {
+    throw new Error("INVALID_BINARIZE_INPUT");
+  }
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < gray.length; i++) hist[gray[i]]++;
+  const otsuThreshold = otsuFromHistogram(hist, gray.length);
+  const floor = Math.max(1, Math.round(otsuThreshold * 0.15));
+  const radius = windowRadius ?? Math.max(3, Math.round(Math.min(width, height) / 16));
+
+  const otsu = new Uint8Array(width * height);
+  for (let i = 0; i < gray.length; i++) otsu[i] = gray[i] > otsuThreshold ? 255 : 0;
+
+  const integral = integralImage(gray, width, height);
+  const adaptiveMean = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const mean = boxMeanAt(integral, width, height, x, y, radius);
+      const threshold = Math.max(mean - adaptiveC, floor);
+      adaptiveMean[y * width + x] = gray[y * width + x] > threshold ? 255 : 0;
+    }
+  }
+
+  const blurred = boxBlurFast(gray, width, height, Math.max(1, Math.round(radius / 2)));
+  const adaptiveGaussian = new Uint8Array(width * height);
+  for (let i = 0; i < gray.length; i++) {
+    const threshold = Math.max(blurred[i] - adaptiveC, floor);
+    adaptiveGaussian[i] = gray[i] > threshold ? 255 : 0;
+  }
+
+  const enhanced = claheEnhanced(gray, width, height, { tileSize, clipLimit });
+  const enhHist = new Uint32Array(256);
+  for (let i = 0; i < enhanced.length; i++) enhHist[enhanced[i]]++;
+  const enhThreshold = otsuFromHistogram(enhHist, enhanced.length);
+  const clahe = new Uint8Array(width * height);
+  for (let i = 0; i < enhanced.length; i++) clahe[i] = enhanced[i] > enhThreshold ? 255 : 0;
+
+  return { clahe, adaptiveGaussian, adaptiveMean, otsu };
+}
+
+function hitKey(hit) {
+  let hex = "";
+  for (let i = 0; i < hit.bytes.length; i++) hex += hit.bytes[i].toString(16).padStart(2, "0");
+  return `${hit.kind}\u0000${hit.text}\u0000${hex}`;
+}
+
+/**
+ * Decodes the four binarized masks and adopts a result only when at least 3 of 4
+ * agree on (symbology, text, bytes). Otherwise returns CONFLICTING_BINARIZATION_RESULTS
+ * (or null when no mask produced a readable symbol).
+ */
+async function runBinarizationVote({
+  gray, width, height, formats = null, code39Mod43 = false, invertLuminance = false,
+  binarizeOptions = null, remainingMs = () => Infinity,
+} = {}) {
+  const masks = binarizeMultiStage(gray, width, height, binarizeOptions ?? {});
+  const results = [];
+  for (const method of BINARIZATION_METHODS) {
+    if (remainingMs() <= 0) break;
+    let hit = null;
+    try {
+      hit = await decodeOfflineBarcode({
+        gray: masks[method], width, height, formats, code39Mod43, invertLuminance, recover: false,
+      });
+    } catch (err) {
+      results.push({ method, hit: null, error: err instanceof Error ? err.message : String(err) });
+      continue;
+    }
+    results.push({ method, hit });
+  }
+  const okResults = results.filter((r) => r.hit?.ok && !r.hit.ambiguous && r.hit.bytes && typeof r.hit.text === "string");
+  if (okResults.length === 0) {
+    const ambiguous = results.find((r) => r.hit?.ambiguous);
+    return ambiguous ? { ...ambiguous.hit, tier: 2.5 } : null;
+  }
+  const groups = new Map();
+  for (const r of okResults) {
+    const key = hitKey(r.hit);
+    const g = groups.get(key) ?? { hit: r.hit, methods: [] };
+    g.methods.push(r.method);
+    groups.set(key, g);
+  }
+  const ranked = [...groups.values()].sort((a, b) => b.methods.length - a.methods.length);
+  const best = ranked[0];
+  const vote = {
+    majority: best.methods.length,
+    total: BINARIZATION_METHODS.length,
+    methods: best.methods,
+    distinctResults: groups.size,
+    decodedMethods: results.map((r) => ({ method: r.method, ok: Boolean(r.hit?.ok), code: r.hit?.code ?? r.error ?? null })),
+  };
+  if (best.methods.length >= 3) {
+    return {
+      ...best.hit,
+      ok: true,
+      ambiguous: false,
+      tier: 2.5,
+      decoder: "bqa-binarization-vote-tier2.5",
+      binarizationVote: vote,
+    };
+  }
+  return {
+    ok: false,
+    ambiguous: false,
+    code: "CONFLICTING_BINARIZATION_RESULTS",
+    tier: 2.5,
+    binarizationVote: vote,
+  };
+}
+
+/**
+ * Sub-pixel phase sweep helper. `decode(sample)` is called for each phase-shifted
+ * gray image. Distinct (kind, text) results are rejected as AMBIGUOUS_PHASE_RESULT.
+ */
+async function runPhaseSweep({
+  gray, width, height, phases = [0, 0.25, 0.5, 0.75], axis = "xy", decode,
+} = {}) {
+  if (typeof decode !== "function") throw new Error("INVALID_PHASE_DECODER");
+  const samples = sampleAtPhases(gray, width, height, { phases, axis });
+  const okHits = [];
+  const ambiguousHits = [];
+  for (const sample of samples) {
+    const hit = await decode(sample);
+    if (!hit) continue;
+    if (hit.ambiguous) { ambiguousHits.push(hit); continue; }
+    if (hit.ok) okHits.push({ ...hit, phase: sample.phase });
+  }
+  if (ambiguousHits.length > 0 && okHits.length === 0) return ambiguousHits[0];
+  if (okHits.length === 0) return null;
+  const distinct = new Map();
+  for (const hit of okHits) distinct.set(`${hit.kind}\u0000${hit.text}`, hit);
+  if (distinct.size > 1) {
+    return {
+      ok: false,
+      ambiguous: true,
+      code: "AMBIGUOUS_PHASE_RESULT",
+      tier: 2,
+      phaseResults: okHits.map((h) => ({ phase: h.phase, kind: h.kind })),
+    };
+  }
+  const best = okHits[0];
+  return {
+    ...best,
+    ok: true,
+    ambiguous: false,
+    tier: 2,
+    baseDecoder: best.decoder ?? null,
+    decoder: "bqa-phase-sweep",
+    matchedPhase: best.phase,
+    matchedPhases: okHits.map((h) => h.phase),
+  };
+}
+
 // --- 6. Unified 3-Tier Adaptive Vision Cascade Runner ---
 
-async function runVisionCascade({
+async function runVisionCascadeCore({
   gray,
   width,
   height,
@@ -5036,6 +6003,10 @@ async function runVisionCascade({
   aimLine = false,
   budgetMs = 80,
   minAgreement = 2,
+  phaseSweep = false,
+  phases = [0, 0.25, 0.5, 0.75],
+  binarizationVote = false,
+  binarizeOptions = null,
 } = {}) {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
   const elapsed = () => (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
@@ -5118,6 +6089,28 @@ async function runVisionCascade({
     }
   }
 
+  // Opt-in sub-pixel phase sweep (orthogonal to the 15-line angular fan).
+  if (phaseSweep && gray && elapsed() < budgetMs) {
+    const swept = await runPhaseSweep({
+      gray, width, height, phases,
+      decode: async (sample) => {
+        const t1 = decode1DMultiRowConsensus(sample.gray, width, height, {
+          invertLuminance, minAgreement, localNormalizeFallback: true,
+          rowFractions: [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.15, 0.85],
+        });
+        if (t1?.ambiguous) return t1;
+        if (allowed(t1)) return t1;
+        const fan = decode1DAngularFan(sample.gray, width, height, { invertLuminance, minAgreement });
+        if (fan?.ambiguous) return fan;
+        return allowed(fan) ? fan : null;
+      },
+    });
+    if (swept) {
+      if (swept.ambiguous) return finishCandidate(swept);
+      if (allowed(swept)) return finishCandidate(swept);
+    }
+  }
+
   // A compact linear scan strip omits the top/bottom of a matrix code.
   // Use the full captured ROI for WASM. Never read a second video frame.
   if (tier3Decoder == null && useOfflineReader && whole) {
@@ -5132,6 +6125,24 @@ async function runVisionCascade({
     } catch (err) {
       return {ok:false, ambiguous:false, tier:3, code:"OFFLINE_READER_ERROR",
         detail:err.message, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))};
+    }
+  }
+
+  // Opt-in Tier 2.5: multi-stage binarization vote after Tier 3 produced no read.
+  if (binarizationVote && gray && useOfflineReader && elapsed() < budgetMs) {
+    try {
+      await prepareOfflineReader();
+      const voted = await runBinarizationVote({
+        gray, width, height, formats, code39Mod43, invertLuminance,
+        binarizeOptions, remainingMs: () => budgetMs - elapsed(),
+      });
+      if (voted) {
+        if (!voted.ok) return { ...voted, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+        if (formatAllowed(voted.kind, formats)) return finishCandidate({ ...voted, blurMetrics });
+      }
+    } catch (err) {
+      return { ok: false, ambiguous: false, tier: 2.5, code: "OFFLINE_READER_ERROR",
+        detail: err.message, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
     }
   }
   // A custom decoder owns tier 3. Ignore results arriving after the deadline.
@@ -5170,6 +6181,615 @@ async function runVisionCascade({
   }
 
   return { ok: false, ambiguous: false, code: "NO_READ", tier: 0, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+}
+
+/**
+ * Public cascade wrapper. Opt-in `closedSet` (array of lowercase SHA-256 hex
+ * digests of approved payload bytes) rejects any decoded payload outside the
+ * allowed list as NOT_IN_CLOSED_SET. It only rejects unregistered codes; it
+ * never proves authenticity of a registered code.
+ */
+async function runVisionCascade(options = {}) {
+  const { closedSet = null } = options;
+  let set = null;
+  if (closedSet != null) {
+    if (!Array.isArray(closedSet) || closedSet.length === 0 ||
+        closedSet.some((d) => typeof d !== "string" || !/^[0-9a-f]{64}$/i.test(d))) {
+      return { ok: false, ambiguous: false, code: "INVALID_CLOSED_SET", tier: 0 };
+    }
+    set = new Set(closedSet.map((d) => d.toLowerCase()));
+  }
+  const result = await runVisionCascadeCore(options);
+  if (!set) return result;
+  if (result?.ok && result.bytes instanceof Uint8Array) {
+    const digest = sha256Sync(result.bytes);
+    if (set.has(digest)) {
+      return { ...result, closedSet: { enforced: true, matched: true, evaluated: true, limitation: CLOSED_SET_LIMITATION } };
+    }
+    return {
+      ok: false,
+      ambiguous: false,
+      tier: result.tier ?? 0,
+      code: "NOT_IN_CLOSED_SET",
+      misread: false,
+      decoder: result.decoder ?? null,
+      closedSet: { enforced: true, matched: false, evaluated: true, limitation: CLOSED_SET_LIMITATION },
+      blurMetrics: result.blurMetrics ?? null,
+      elapsedMs: result.elapsedMs ?? null,
+    };
+  }
+  return { ...result, closedSet: { enforced: true, matched: false, evaluated: false, limitation: CLOSED_SET_LIMITATION } };
+}
+
+/** Convenience wrapper for the opt-in closed-set gate. */
+async function readClosedSet({ gray, width, height, approvedDigests, ...options } = {}) {
+  return runVisionCascade({ ...options, gray, width, height, closedSet: approvedDigests });
+}
+
+// === lib/core/breakdown.mjs ===
+/**
+ * Opt-in DataMatrix / 2D breakdown-threshold stress axes (v0.3.0).
+ *
+ * The frozen 13-case suite in degradations.mjs is unchanged. This module adds
+ * parametric degradation axes (including curved surface, wave, crumple and
+ * extreme rotation) and reports the 90% read-rate breakdown threshold:
+ * the farthest contiguous value from nominal where >= targetReadRate of the
+ * deterministic frames are decoded correctly.
+ *
+ * Pure JS geometry, zero dependencies, offline. Synthetic results only.
+ */
+
+function breakdownPrng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function clampByte(v) {
+  return v < 0 ? 0 : (v > 255 ? 255 : Math.round(v));
+}
+
+function sampleBilinear(gray, w, h, sx, sy) {
+  const x0 = Math.floor(sx);
+  const y0 = Math.floor(sy);
+  const fx = sx - x0;
+  const fy = sy - y0;
+  const cx0 = x0 < 0 ? 0 : (x0 >= w ? w - 1 : x0);
+  const cx1 = x0 + 1 < 0 ? 0 : (x0 + 1 >= w ? w - 1 : x0 + 1);
+  const cy0 = y0 < 0 ? 0 : (y0 >= h ? h - 1 : y0);
+  const cy1 = y0 + 1 < 0 ? 0 : (y0 + 1 >= h ? h - 1 : y0 + 1);
+  const top = gray[cy0 * w + cx0] * (1 - fx) + gray[cy0 * w + cx1] * fx;
+  const bottom = gray[cy1 * w + cx0] * (1 - fx) + gray[cy1 * w + cx1] * fx;
+  return top * (1 - fy) + bottom * fy;
+}
+
+function transformGray(gray, w, h, mapFn) {
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [sx, sy] = mapFn(x, y);
+      out[y * w + x] = sx < 0 || sx > w - 1 || sy < 0 || sy > h - 1
+        ? 0
+        : clampByte(sampleBilinear(gray, w, h, sx, sy));
+    }
+  }
+  return out;
+}
+
+function gaussianBlur(gray, w, h, sigma) {
+  if (!(sigma > 0)) return gray.slice();
+  const radius = Math.max(1, Math.ceil(sigma * 3));
+  const kernel = new Float32Array(radius * 2 + 1);
+  let sum = 0;
+  for (let i = -radius; i <= radius; i++) {
+    const v = Math.exp(-(i * i) / (2 * sigma * sigma));
+    kernel[i + radius] = v;
+    sum += v;
+  }
+  for (let i = 0; i < kernel.length; i++) kernel[i] /= sum;
+  const tmp = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const nx = Math.max(0, Math.min(w - 1, x + k));
+        acc += gray[y * w + nx] * kernel[k + radius];
+      }
+      tmp[y * w + x] = acc;
+    }
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const ny = Math.max(0, Math.min(h - 1, y + k));
+        acc += tmp[ny * w + x] * kernel[k + radius];
+      }
+      out[y * w + x] = clampByte(acc);
+    }
+  }
+  return out;
+}
+
+function motionBlurGray(gray, w, h, lengthPx) {
+  const len = Math.max(1, Math.round(lengthPx));
+  if (len <= 1) return gray.slice();
+  const half = Math.floor(len / 2);
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      let cnt = 0;
+      for (let dx = -half; dx < len - half; dx++) {
+        acc += gray[y * w + Math.max(0, Math.min(w - 1, x + dx))];
+        cnt++;
+      }
+      out[y * w + x] = clampByte(acc / cnt);
+    }
+  }
+  return out;
+}
+
+function addGaussianNoise(gray, sigma, seed = 42) {
+  if (!(sigma > 0)) return gray.slice();
+  const rnd = breakdownPrng(seed);
+  const out = new Uint8Array(gray.length);
+  let spare = null;
+  for (let i = 0; i < gray.length; i++) {
+    let g;
+    if (spare !== null) {
+      g = spare;
+      spare = null;
+    } else {
+      const u1 = Math.max(1e-12, rnd());
+      const u2 = rnd();
+      const mag = Math.sqrt(-2 * Math.log(u1));
+      g = mag * Math.cos(2 * Math.PI * u2);
+      spare = mag * Math.sin(2 * Math.PI * u2);
+    }
+    out[i] = clampByte(gray[i] + g * sigma);
+  }
+  return out;
+}
+
+function contrastScale(gray, factor) {
+  const out = new Uint8Array(gray.length);
+  for (let i = 0; i < gray.length; i++) out[i] = clampByte(gray[i] * factor);
+  return out;
+}
+
+function rotateGray(gray, w, h, angleDeg) {
+  const deg = ((angleDeg % 360) + 360) % 360;
+  if (deg === 0) return gray.slice();
+  const rad = (deg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const cx = (w - 1) / 2;
+  const cy = (h - 1) / 2;
+  return transformGray(gray, w, h, (x, y) => {
+    const dx = x - cx;
+    const dy = y - cy;
+    return [cx + dx * c + dy * s, cy - dx * s + dy * c];
+  });
+}
+
+function scaleGray(gray, w, h, scale) {
+  if (Math.abs(scale - 1) < 1e-9) return gray.slice();
+  const cx = (w - 1) / 2;
+  const cy = (h - 1) / 2;
+  return transformGray(gray, w, h, (x, y) => [cx + (x - cx) / scale, cy + (y - cy) / scale]);
+}
+
+function dotGainGray(gray, w, h, radiusPx, gainDirection) {
+  if (!(radiusPx > 0)) return gray.slice();
+  const r = radiusPx;
+  const r2 = r * r;
+  const out = new Uint8Array(w * h);
+  const grow = gainDirection > 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const center = gray[y * w + x] >= 128;
+      let result = center;
+      for (let dy = -Math.ceil(r); dy <= Math.ceil(r) && !(grow && result); dy++) {
+        for (let dx = -Math.ceil(r); dx <= Math.ceil(r); dx++) {
+          if (dx * dx + dy * dy > r2) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const v = gray[ny * w + nx] >= 128;
+          if (grow && v) { result = true; break; }
+          if (!grow && !v) { result = false; break; }
+        }
+      }
+      out[y * w + x] = result ? 255 : 0;
+    }
+  }
+  return out;
+}
+
+function damageGray(gray, w, h, ratio, seed = 42) {
+  if (!(ratio > 0)) return gray.slice();
+  const out = gray.slice();
+  const rnd = breakdownPrng(seed);
+  // Find ink bounding box so damage is placed over the data region.
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (gray[y * w + x] >= 128) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return out;
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const totalArea = ratio * bw * bh;
+  // Three deterministic patches with the requested combined area.
+  let remaining = totalArea;
+  for (let p = 0; p < 3 && remaining > 0; p++) {
+    const share = Math.max(1, Math.floor(remaining / (3 - p)));
+    const aspect = 0.5 + rnd() * 1.5;
+    const pw = Math.max(1, Math.min(bw, Math.round(Math.sqrt(share * aspect))));
+    const ph = Math.max(1, Math.min(bh, Math.round(share / pw)));
+    const px = x0 + Math.floor(rnd() * Math.max(1, bw - pw + 1));
+    const py = y0 + Math.floor(rnd() * Math.max(1, bh - ph + 1));
+    for (let y = py; y < Math.min(y1 + 1, py + ph); y++) {
+      for (let x = px; x < Math.min(x1 + 1, px + pw); x++) out[y * w + x] = 0;
+    }
+    remaining -= pw * ph;
+  }
+  return out;
+}
+
+const JPEG_LUMA_QUANT = [
+  16, 11, 10, 16, 24, 40, 51, 61,
+  12, 12, 14, 19, 26, 58, 60, 55,
+  14, 13, 16, 24, 40, 57, 69, 56,
+  14, 17, 22, 29, 51, 87, 80, 62,
+  18, 22, 37, 56, 68, 109, 103, 77,
+  24, 35, 55, 64, 81, 104, 113, 92,
+  49, 64, 78, 87, 103, 121, 120, 101,
+  72, 92, 95, 98, 112, 100, 103, 99,
+];
+
+let dctCos = null;
+function getDctCos() {
+  if (dctCos) return dctCos;
+  dctCos = new Float32Array(64);
+  for (let u = 0; u < 8; u++) {
+    for (let x = 0; x < 8; x++) {
+      dctCos[u * 8 + x] = Math.cos(((2 * x + 1) * u * Math.PI) / 16);
+    }
+  }
+  return dctCos;
+}
+
+/** Deterministic 8x8 luminance DCT quantisation simulation of JPEG at `quality`. */
+function jpegGray(gray, w, h, quality) {
+  const q = Math.max(1, Math.min(100, quality));
+  if (q >= 100) return gray.slice();
+  const scale = q < 50 ? 5000 / q : 200 - 2 * q;
+  const table = new Float32Array(64);
+  for (let i = 0; i < 64; i++) table[i] = Math.max(1, Math.min(255, Math.round((JPEG_LUMA_QUANT[i] * scale + 50) / 100)));
+  const cos = getDctCos();
+  const paddedW = Math.ceil(w / 8) * 8;
+  const paddedH = Math.ceil(h / 8) * 8;
+  const out = new Uint8Array(w * h);
+  const block = new Float32Array(64);
+  const coeff = new Float32Array(64);
+  const c = (u) => (u === 0 ? Math.SQRT1_2 : 1);
+  for (let by = 0; by < paddedH; by += 8) {
+    for (let bx = 0; bx < paddedW; bx += 8) {
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const sx = bx + x;
+          const sy = by + y;
+          block[y * 8 + x] = (sx < w && sy < h ? gray[sy * w + sx] : 0) - 128;
+        }
+      }
+      for (let v = 0; v < 8; v++) {
+        for (let u = 0; u < 8; u++) {
+          let sum = 0;
+          for (let y = 0; y < 8; y++) {
+            for (let x = 0; x < 8; x++) sum += block[y * 8 + x] * cos[u * 8 + x] * cos[v * 8 + y];
+          }
+          const val = 0.25 * c(u) * c(v) * sum;
+          coeff[v * 8 + u] = Math.round(val / table[v * 8 + u]) * table[v * 8 + u];
+        }
+      }
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          let sum = 0;
+          for (let v = 0; v < 8; v++) {
+            for (let u = 0; u < 8; u++) sum += c(u) * c(v) * coeff[v * 8 + u] * cos[u * 8 + x] * cos[v * 8 + y];
+          }
+          const sx = bx + x;
+          const sy = by + y;
+          if (sx < w && sy < h) out[sy * w + sx] = clampByte(0.25 * sum + 128);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function planeTiltGray(gray, w, h, tiltDeg) {
+  if (!(tiltDeg > 0)) return gray.slice();
+  const k = Math.min(0.92, 0.65 * Math.sin((Math.min(tiltDeg, 85) * Math.PI) / 180));
+  return transformGray(gray, w, h, (x, y) => {
+    const u = w > 1 ? x / (w - 1) : 0;
+    const su = (u * (1 - k)) / (1 - k * u + 1e-9);
+    return [su * (w - 1), y];
+  });
+}
+
+function cylinderGray(gray, w, h, arcDeg) {
+  if (!(arcDeg > 0)) return gray.slice();
+  const half = (Math.min(arcDeg, 170) * Math.PI) / 360;
+  const sinHalf = Math.sin(half) || 1;
+  return transformGray(gray, w, h, (x, y) => {
+    const xd = ((x + 0.5) / w) * 2 - 1;
+    const theta = Math.asin(Math.max(-1, Math.min(1, xd * sinHalf)));
+    const srcU = theta / (2 * half) + 0.5;
+    return [srcU * w - 0.5, y];
+  });
+}
+
+function waveGray(gray, w, h, amplitudePx) {
+  if (!(amplitudePx > 0)) return gray.slice();
+  const cycles = 1.5;
+  return transformGray(gray, w, h, (x, y) => [x, y - amplitudePx * Math.sin((2 * Math.PI * cycles * x) / w)]);
+}
+
+function triangleWave(t) {
+  const f = t - Math.floor(t);
+  return 1 - 4 * Math.abs(f - 0.5);
+}
+
+function crumpleGray(gray, w, h, amplitudePx) {
+  if (!(amplitudePx > 0)) return gray.slice();
+  return transformGray(gray, w, h, (x, y) => [
+    x - amplitudePx * 0.6 * triangleWave((x / w) * 2),
+    y - amplitudePx * 0.4 * triangleWave((y / h) * 2 + 0.25),
+  ]);
+}
+
+/**
+ * Returns the built-in breakdown axis descriptors for an artifact (or bitmap + dots).
+ * Axis values are ordered from nominal by increasing degradation severity.
+ */
+function buildBreakdownAxes(input, width, height) {
+  const moduleDots = Number.isFinite(input?.moduleDots) && input.moduleDots > 0
+    ? input.moduleDots
+    : 3;
+  const moduleValues = [];
+  for (let v = moduleDots; v >= 1 - 1e-9; v -= 0.5) moduleValues.push(Number(v.toFixed(2)));
+  if (moduleValues[moduleValues.length - 1] !== 1) moduleValues.push(1);
+  return [
+    {
+      name: "modulePx", unit: "px/module", nominal: moduleDots, values: moduleValues,
+      apply: (gray, w, h, value) => scaleGray(gray, w, h, value / moduleDots),
+    },
+    {
+      name: "rotationDeg", unit: "deg", nominal: 0,
+      values: [0, 5, 10, 15, 20, 30, 45, 60, 90, 135, 180, 270],
+      apply: (gray, w, h, value) => rotateGray(gray, w, h, value),
+    },
+    {
+      name: "defocusSigma", unit: "px", nominal: 0,
+      values: [0, 0.5, 1, 1.5, 2, 3, 4],
+      apply: (gray, w, h, value) => gaussianBlur(gray, w, h, value),
+    },
+    {
+      name: "motionBlurPx", unit: "px", nominal: 0,
+      values: [0, 1, 2, 3, 4, 6, 8],
+      apply: (gray, w, h, value) => motionBlurGray(gray, w, h, value),
+    },
+    {
+      name: "noiseSigma", unit: "gray-levels", nominal: 0,
+      values: [0, 4, 8, 16, 24, 32, 48],
+      apply: (gray, w, h, value, ctx) => addGaussianNoise(gray, value, ctx.seed),
+    },
+    {
+      name: "contrast", unit: "factor", nominal: 1,
+      values: [1, 0.85, 0.7, 0.55, 0.45, 0.35, 0.25, 0.15, 0.08, 0.05],
+      apply: (gray, w, h, value) => contrastScale(gray, value),
+    },
+    {
+      name: "dotGain", unit: "percent", nominal: 0,
+      values: [0, -15, 15, -30, 30, -45, 45, -55, 60, 70],
+      apply: (gray, w, h, value, ctx) => dotGainGray(gray, w, h, (Math.abs(value) / 100) * ctx.modulePx, value),
+    },
+    {
+      name: "damageRatio", unit: "ratio", nominal: 0,
+      values: [0, 0.005, 0.01, 0.02, 0.04, 0.07, 0.1, 0.15, 0.2, 0.3],
+      apply: (gray, w, h, value, ctx) => damageGray(gray, w, h, value, ctx.seed),
+    },
+    {
+      name: "jpegQuality", unit: "quality", nominal: 100,
+      values: [100, 95, 90, 80, 70, 60, 50, 40, 30, 20],
+      apply: (gray, w, h, value) => jpegGray(gray, w, h, value),
+    },
+    {
+      name: "planeTiltDeg", unit: "deg", nominal: 0,
+      values: [0, 10, 20, 30, 40, 50, 60, 70],
+      apply: (gray, w, h, value) => planeTiltGray(gray, w, h, value),
+    },
+    {
+      name: "cylinderArcDeg", unit: "deg", nominal: 0,
+      values: [0, 15, 30, 45, 60, 75, 90, 120],
+      apply: (gray, w, h, value) => cylinderGray(gray, w, h, value),
+    },
+    {
+      name: "waveModules", unit: "modules", nominal: 0,
+      values: [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3],
+      apply: (gray, w, h, value, ctx) => waveGray(gray, w, h, value * ctx.modulePx),
+    },
+    {
+      name: "crumpleModules", unit: "modules", nominal: 0,
+      values: [0, 0.05, 0.1, 0.2, 0.3, 0.5, 0.75],
+      apply: (gray, w, h, value, ctx) => crumpleGray(gray, w, h, value * ctx.modulePx),
+    },
+    {
+      name: "inverted", unit: "boolean", nominal: 0,
+      values: [0, 1],
+      apply: (gray, w, h, value) => (value ? gray.map((v) => 255 - v) : gray.slice()),
+    },
+  ];
+}
+
+/**
+ * Runs the opt-in breakdown-threshold suite.
+ *
+ * @param {object} artifact A BQA-approved artifact (bitmap, widthDots, heightDots,
+ *   expectedRawHex, symbology, code39Mod43, moduleDots)
+ * @param {object} [options]
+ * @param {Array<string|object>} [options.axes] axis names to select (or custom axis descriptors)
+ * @param {number} [options.framesPerPoint=12]
+ * @param {number} [options.targetReadRate=0.9]
+ * @param {number} [options.seed=42]
+ * @param {number} [options.budgetMs=1000]
+ * @param {object} [options.valueOverrides] map axisName -> value array override
+ */
+async function runBreakdownSuite(artifact, {
+  axes,
+  framesPerPoint = 12,
+  targetReadRate = 0.9,
+  seed = 42,
+  budgetMs = 1000,
+  valueOverrides = null,
+} = {}) {
+  const { bitmap, widthDots: width, heightDots: height, expectedRawHex, symbology, code39Mod43 } = artifact ?? {};
+  if (!(bitmap instanceof Uint8Array) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 || width * height > 4_000_000 || bitmap.length !== width * height ||
+      typeof expectedRawHex !== "string" || !/^(?:[a-f0-9]{2})+$/.test(expectedRawHex) ||
+      !Number.isInteger(framesPerPoint) || framesPerPoint < 1 || framesPerPoint > 64 ||
+      !Number.isFinite(targetReadRate) || targetReadRate <= 0 || targetReadRate > 1) {
+    throw new Error("INVALID_BREAKDOWN_INPUT");
+  }
+  await prepareOfflineReader();
+  const expected = Uint8Array.from(expectedRawHex.match(/../g), (v) => Number.parseInt(v, 16));
+  const moduleDots = Number.isFinite(artifact.moduleDots) && artifact.moduleDots > 0 ? artifact.moduleDots : 3;
+  const modulePx = moduleDots;
+  // Pad the working canvas so rotation/cylinder/wave transforms do not clip the
+  // symbol against the tight approval bitmap boundary.
+  const pad = Math.max(8, Math.ceil(Math.max(width, height) * 0.35));
+  const canvasWidth = width + pad * 2;
+  const canvasHeight = height + pad * 2;
+  const baseGray = new Uint8Array(canvasWidth * canvasHeight);
+  const tightGray = toGray255(bitmap);
+  for (let y = 0; y < height; y++) {
+    baseGray.set(tightGray.subarray(y * width, (y + 1) * width), (y + pad) * canvasWidth + pad);
+  }
+  const canvasW = canvasWidth;
+  const canvasH = canvasHeight;
+
+  const built = buildBreakdownAxes(artifact, width, height);
+  let selected;
+  if (axes == null) selected = built;
+  else if (axes.every((a) => typeof a === "string")) {
+    const set = new Set(axes);
+    selected = built.filter((a) => set.has(a.name));
+  } else selected = axes;
+  if (selected.length === 0) throw new Error("INVALID_BREAKDOWN_AXES");
+
+  const score = async (gray) => {
+    const hit = await runVisionCascade({ gray, width: canvasW, height: canvasH, code39Mod43: !!code39Mod43, budgetMs });
+    if (hit.code === "OFFLINE_READER_ERROR") throw new Error("BREAKDOWN_DECODE_INCOMPLETE");
+    const same = hit.ok && hit.kind === symbology && hit.bytes?.length === expected.length &&
+      hit.bytes.every((v, i) => v === expected[i]);
+    return hit.ok ? (same ? "OK" : "MISREAD") : "NO_READ";
+  };
+
+  let totalFrames = 0;
+  let misreads = 0;
+  const axisResults = {};
+  const shiftGray = (gray, frameIndex) => {
+    if (frameIndex === 0) return gray;
+    const dx = [0, 0.25, 0.125, 0.375][frameIndex % 4];
+    const dy = [0, 0, 0.25, 0.125][frameIndex % 4];
+    return transformGray(gray, canvasW, canvasH, (x, y) => [x - dx, y - dy]);
+  };
+
+  const evaluatePoint = async (axis, value, isNominal) => {
+    const ctx = { seed: (seed + axis.name.length * 131 + Math.round(value * 1000)) >>> 0, moduleDots, modulePx };
+    const degraded = axis.apply(baseGray, canvasW, canvasH, value, ctx);
+    let ok = 0;
+    let localMisreads = 0;
+    for (let f = 0; f < framesPerPoint; f++) {
+      const frame = isNominal || f === 0 ? degraded : shiftGray(degraded, f);
+      const verdict = await score(frame);
+      totalFrames++;
+      if (verdict === "OK") ok++;
+      else if (verdict === "MISREAD") { localMisreads++; misreads++; }
+    }
+    return { value, readRate: Number((ok / framesPerPoint).toFixed(4)), frames: framesPerPoint, misreads: localMisreads };
+  };
+
+  for (const axis of selected) {
+    const values = (valueOverrides?.[axis.name] ?? axis.values).slice();
+    // Ensure nominal is the first evaluated point.
+    if (values[0] !== axis.nominal) {
+      const idx = values.indexOf(axis.nominal);
+      if (idx > 0) values.splice(idx, 1);
+      values.unshift(axis.nominal);
+    }
+    const nominalResult = await evaluatePoint(axis, axis.nominal, true);
+    const tested = [nominalResult];
+    let lastPassing = nominalResult.readRate >= targetReadRate
+      ? { value: axis.nominal, readRate: nominalResult.readRate }
+      : null;
+    let exhaustedTestedRange = false;
+    if (lastPassing) {
+      let stopped = false;
+      for (let i = 1; i < values.length; i++) {
+        const r = await evaluatePoint(axis, values[i], false);
+        tested.push(r);
+        if (r.readRate >= targetReadRate) {
+          lastPassing = { value: values[i], readRate: r.readRate };
+        } else {
+          stopped = true;
+          break;
+        }
+      }
+      exhaustedTestedRange = !stopped;
+    }
+    axisResults[axis.name] = {
+      name: axis.name,
+      unit: axis.unit,
+      nominal: axis.nominal,
+      breakdown: {
+        value: lastPassing ? lastPassing.value : null,
+        unit: axis.unit,
+        readRate: lastPassing ? lastPassing.readRate : nominalResult.readRate,
+        frames: framesPerPoint,
+        exhaustedTestedRange,
+      },
+      tested,
+    };
+  }
+
+  return {
+    engine: artifact.engineVersion ?? null,
+    symbology: symbology ?? null,
+    targetReadRate,
+    framesPerPoint,
+    seed,
+    axes: axisResults,
+    totalFrames,
+    misreads,
+    checkedAt: new Date().toISOString(),
+    notice: "Synthetic parametric degradation only; not a field read rate or physical print grade.",
+  };
 }
 
 // === lib/core/scanner-input.mjs ===
@@ -5835,11 +7455,117 @@ class IdempotentScanStore {
 }
 
 /**
- * Validates and normalizes physical ISO/IEC 15416:2025 / 15415:2024 / 29158:2025 verifier results.
- * Strictly rejects synthetic software decoding claiming to be an ISO certification grade.
+ * Opt-in strict verifier parameter schema (v0.3.0).
+ * BQA never computes ISO grades here; it only validates the shape and
+ * consistency of parameters supplied by an external calibrated verifier.
+ * Fields that are absent stay absent (unknown is never invented).
  */
-function validateIsoVerifierRecord(rec) {
+const VERIFIER_PARAMETER_SCHEMAS = Object.freeze({
+  "ISO/IEC 15415:2024": Object.freeze({
+    printGrowth: { kind: "number", min: -1, max: 1 },
+    modulationReflectanceMargin: { kind: "number", min: 0, max: 100 },
+    threshold: { kind: "number", min: 0, max: 100 },
+    reflectance: { kind: "number", min: 0, max: 100 },
+    symbolContrast: { kind: "number", min: 0, max: 100 },
+  }),
+  "ISO/IEC 15416:2025": Object.freeze({
+    threshold: { kind: "number", min: 0, max: 100 },
+    reflectance: { kind: "number", min: 0, max: 100 },
+    symbolContrast: { kind: "number", min: 0, max: 100 },
+    printGrowth: { kind: "number", min: -1, max: 1 },
+    modulationReflectanceMargin: { kind: "number", min: 0, max: 100 },
+  }),
+  "ISO/IEC 29158:2025": Object.freeze({
+    wavelengthNm: { kind: "number", positive: true },
+    lightingAngle: { kind: "enum", values: [90, 45] },
+    apertureMil: { kind: "number", positive: true },
+    cellShapeVariance: { kind: "number", min: 0 },
+    reflectanceHistogram: { kind: "histogramSummary" },
+    dotConnectionUsed: { kind: "boolean" },
+    linkedCode: { kind: "string", optional: true },
+  }),
+});
+
+const HISTOGRAM_SUMMARY_KEYS = new Set(["bins", "min", "max", "mean"]);
+
+/**
+ * Validates ISO verifier parameters (opt-in strict schema).
+ * Returns { ok, strict, standard, errors, warnings } without throwing for
+ * schema violations; validateIsoVerifierRecord({ strict }) turns errors into
+ * a rejection for new records.
+ */
+function validateVerifierParameters(record, { strict = false } = {}) {
+  const errors = [];
+  const warnings = [];
+  if (!record || typeof record !== "object") {
+    return { ok: false, strict, standard: null, errors: [{ code: "INVALID_VERIFIER_RECORD", field: null, detail: "record must be an object" }], warnings };
+  }
+  const standard = record.standard;
+  const schema = Object.hasOwn(VERIFIER_PARAMETER_SCHEMAS, standard) ? VERIFIER_PARAMETER_SCHEMAS[standard] : null;
+  if (!schema) {
+    return { ok: false, strict, standard: standard ?? null, errors: [{ code: "UNSUPPORTED_ISO_STANDARD", field: "standard", detail: String(standard) }], warnings };
+  }
+  const params = record.parameters && typeof record.parameters === "object" ? record.parameters : {};
+  for (const [key, rule] of Object.entries(schema)) {
+    let value = Object.hasOwn(params, key) ? params[key] : undefined;
+    if (value === undefined && (key === "wavelengthNm" || key === "lightingAngle" || key === "apertureMil")) {
+      value = record[key];
+    }
+    if (value === undefined || value === null) continue;
+    if (rule.kind === "number") {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        errors.push({ code: "VERIFIER_PARAMETER_TYPE_ERROR", field: key, detail: `${key} must be a finite number` });
+      } else if (rule.positive && !(value > 0)) {
+        errors.push({ code: "VERIFIER_PARAMETER_RANGE_ERROR", field: key, detail: `${key} must be > 0` });
+      } else if ((rule.min != null && value < rule.min) || (rule.max != null && value > rule.max)) {
+        errors.push({ code: "VERIFIER_PARAMETER_RANGE_ERROR", field: key, detail: `${key}=${value} outside [${rule.min}, ${rule.max}]` });
+      }
+    } else if (rule.kind === "enum") {
+      if (!rule.values.includes(value)) {
+        errors.push({ code: "VERIFIER_PARAMETER_ENUM_ERROR", field: key, detail: `${key}=${JSON.stringify(value)} not in ${rule.values.join("/")}` });
+      }
+    } else if (rule.kind === "boolean") {
+      if (typeof value !== "boolean") {
+        errors.push({ code: "VERIFIER_PARAMETER_TYPE_ERROR", field: key, detail: `${key} must be boolean` });
+      }
+    } else if (rule.kind === "string") {
+      if (typeof value !== "string" || value.length === 0 || value.length > 256) {
+        errors.push({ code: "VERIFIER_PARAMETER_TYPE_ERROR", field: key, detail: `${key} must be a non-empty string (<=256)` });
+      }
+    } else if (rule.kind === "histogramSummary") {
+      if (Array.isArray(value) || typeof value !== "object") {
+        errors.push({ code: "RAW_IMAGE_DATA_FORBIDDEN", field: key, detail: "reflectanceHistogram must be a summary object, not raw data" });
+      } else {
+        const keys = Object.keys(value);
+        const badKeys = keys.filter((k) => !HISTOGRAM_SUMMARY_KEYS.has(k));
+        if (badKeys.length || keys.length === 0) {
+          errors.push({ code: "RAW_IMAGE_DATA_FORBIDDEN", field: key, detail: `reflectanceHistogram allows only bins/min/max/mean (found: ${keys.join(",") || "none"})` });
+        } else {
+          const { bins, min, max, mean } = value;
+          const okBins = Number.isInteger(bins) && bins > 0 && bins <= 65536;
+          const okNums = [min, max, mean].every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 255);
+          if (!okBins || !okNums || min > max || mean < min || mean > max) {
+            errors.push({ code: "VERIFIER_PARAMETER_RANGE_ERROR", field: key, detail: "reflectanceHistogram summary values are inconsistent" });
+          }
+        }
+      }
+    }
+  }
+  for (const key of Object.keys(params)) {
+    if (!Object.hasOwn(schema, key)) warnings.push(`UNKNOWN_PARAMETER_KEY:${key}`);
+  }
+  return { ok: errors.length === 0, strict: Boolean(strict), standard, errors, warnings };
+}
+
+/**
+ * Validates and normalizes physical ISO/IEC 15416:2025 / 15415:2024 / 29158:2025 verifier results.
+ * Strictly rejects synthetic software decoding or predicted artwork grades claiming to be an ISO certification grade.
+ */
+function validateIsoVerifierRecord(rec, { strict = false } = {}) {
   if (!rec || typeof rec !== "object") throw new Error("INVALID_VERIFIER_RECORD");
+  if (rec.predicted === true || rec.isCertification === false || rec.grade?.predicted === true) {
+    throw new Error("PREDICTED_GRADE_CANNOT_BE_VERIFIER_RECORD");
+  }
   if (rec.isSyntheticDecode === true || /^synthetic(?:$|[-_\s])/i.test(String(rec.verifierModel).trim())) {
     throw new Error("SYNTHETIC_DECODE_CANNOT_CLAIM_ISO_GRADE");
   }
@@ -5869,7 +7595,32 @@ function validateIsoVerifierRecord(rec) {
     : Math.round(rec.overallGrade * 10) / 10;
 
   const letter = normalizedGrade >= 3.5 ? "A" : (normalizedGrade >= 2.5 ? "B" : (normalizedGrade >= 1.5 ? "C" : (normalizedGrade >= 0.5 ? "D" : "F")));
-  return {
+
+  // Optional composite linkage metadata. A linkage flag with no linked code is
+  // reported as a warning; records without composite metadata are unchanged.
+  let composite = null;
+  const warnings = [];
+  if (rec.composite != null) {
+    const c = rec.composite;
+    if (typeof c !== "object" || Array.isArray(c) ||
+        typeof c.linkageFlag !== "boolean" || typeof c.linkedCodePresent !== "boolean") {
+      throw new Error("INVALID_COMPOSITE_METADATA");
+    }
+    composite = { linkageFlag: c.linkageFlag, linkedCodePresent: c.linkedCodePresent };
+    if (c.linkageFlag && !c.linkedCodePresent) {
+      warnings.push("COMPOSITE_LINKAGE_WITHOUT_LINKED_CODE");
+    }
+  }
+  let parameterValidation = null;
+  if (strict) {
+    parameterValidation = validateVerifierParameters(rec, { strict: true });
+    if (!parameterValidation.ok) {
+      const first = parameterValidation.errors[0];
+      throw new Error(`VERIFIER_PARAMETER_SCHEMA_ERROR:${first.code}${first.field ? ":" + first.field : ""}`);
+    }
+    warnings.push(...parameterValidation.warnings);
+  }
+  const out = {
     labelId: String(rec.labelId ?? ""),
     standard: rec.standard,
     verifierModel: rec.verifierModel.trim(),
@@ -5881,7 +7632,11 @@ function validateIsoVerifierRecord(rec) {
     letterGrade: letter,
     parameters: rec.parameters ?? {},
     recordedAt,
+    warnings,
   };
+  if (composite) out.composite = composite;
+  if (strict && parameterValidation) out.strictParameterSchema = parameterValidation.standard;
+  return out;
 }
 
 // --- Exact Clopper–Pearson One-Sided Binomial LCL Solver ---
@@ -6117,6 +7872,499 @@ class BarcodeTelemetryTracker {
       failureLayers: { ...this.layerCounts },
     };
   }
+}
+
+// === lib/core/contracts.mjs ===
+/**
+ * Opt-in offline verification/observation contracts (v0.3.0).
+ * Four structural patterns adapted from public OpenAPI contracts (BioQ v1.0.0,
+ * AstroQ v1.25.1) to BQA's local, offline data:
+ *   1. buildMatchedControlSample  - seed-reproducible matched control plan
+ *   2. queryMultiLayerStatus      - multi-layer status with failed !== miss
+ *   3. detectLayerDisagreement    - unexplained first-pass read-rate drop signal
+ *   4. checkReaderFreshness       - offline freshness gate + generation ladder
+ *
+ * No BioQ/AstroQ data, models, catalogs or network APIs are used or called.
+ * These are observational contracts; they never replace physical ISO grading
+ * or prove causality.
+ */
+
+function contractPrng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function fprrStats(items) {
+  const n = items.length;
+  const pass = items.filter((a) => a.outcome === "PASS").length;
+  return {
+    n,
+    pass,
+    fprr: n ? Number((pass / n).toFixed(6)) : 0,
+    lcl95: n ? clopperPearsonLowerBound(n, n - pass) : 0,
+  };
+}
+
+function covariatesFromAttempt(attempt, matchKeys) {
+  if (attempt && typeof attempt.covariates === "object" && attempt.covariates !== null) {
+    return attempt.covariates;
+  }
+  const key = String(attempt?.stratumKey ?? "");
+  const parts = key.split("|");
+  const map = Object.create(null);
+  if (matchKeys.length > 0 && parts.length > 0) {
+    for (let i = 0; i < matchKeys.length; i++) {
+      map[matchKeys[i]] = i < parts.length ? parts[i] : (i === matchKeys.length - 1 && parts.length > matchKeys.length ? parts.slice(i).join("|") : "na");
+    }
+  }
+  return map;
+}
+
+/**
+ * Deterministic matched-control sample plan.
+ * @param {object|Array} trackerSnapshot BarcodeTelemetryTracker or {firstAttempts|attempts:[{stratumKey,outcome,arm?,covariates?}]}
+ * @param {object} [options]
+ * @returns {object} plan with counts, FPRR and exact Clopper-Pearson LCLs (no payloads/PII)
+ */
+function buildMatchedControlSample(trackerSnapshot, {
+  seed = 42,
+  matchKeys = ["printerProfileId", "moduleDots", "symbology", "contrastBucket", "skewBucket"],
+  tolerances = {},
+  nPerKey = 3,
+  treatmentArm = "treatment",
+  controlArm = "control",
+} = {}) {
+  const attempts = Array.isArray(trackerSnapshot)
+    ? trackerSnapshot
+    : (trackerSnapshot?.firstAttempts ?? trackerSnapshot?.attempts);
+  if (!Array.isArray(attempts) || !Number.isInteger(nPerKey) || nPerKey < 1) {
+    throw new Error("INVALID_CONTROL_SNAPSHOT");
+  }
+  if (!Number.isFinite(seed)) throw new Error("INVALID_CONTROL_SEED");
+  const buckets = new Map();
+  attempts.forEach((attempt, idx) => {
+    if (!attempt || typeof attempt !== "object") return;
+    if (!["PASS", "NO_READ", "MISREAD", "UNVERIFIED"].includes(attempt.outcome)) return;
+    const covariates = covariatesFromAttempt(attempt, matchKeys);
+    const bucketParts = matchKeys.map((k) => {
+      const value = covariates[k];
+      if (typeof value === "number" && Number.isFinite(value) && Number.isFinite(tolerances[k]) && tolerances[k] > 0) {
+        return `${k}:${Math.round(value / tolerances[k])}`;
+      }
+      return `${k}:${value ?? "na"}`;
+    });
+    const bucketKey = bucketParts.join("|");
+    if (!buckets.has(bucketKey)) buckets.set(bucketKey, { bucketKey, covariates: { ...covariates }, treatment: [], control: [] });
+    const arm = attempt.arm ?? treatmentArm;
+    if (arm === controlArm) buckets.get(bucketKey).control.push({ idx, attempt });
+    else if (arm === treatmentArm) buckets.get(bucketKey).treatment.push({ idx, attempt });
+  });
+
+  const rnd = contractPrng(seed);
+  const orderedKeys = [...buckets.keys()].sort();
+  const plan = [];
+  let treatmentTotal = 0;
+  let controlSelectedTotal = 0;
+  let controlAvailableTotal = 0;
+  for (const key of orderedKeys) {
+    const bucket = buckets.get(key);
+    const controls = bucket.control.slice();
+    // Fisher-Yates shuffle with the seeded PRNG (deterministic per seed).
+    for (let i = controls.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [controls[i], controls[j]] = [controls[j], controls[i]];
+    }
+    const selected = controls.slice(0, nPerKey);
+    const treatmentStats = fprrStats(bucket.treatment.map((x) => x.attempt));
+    const controlStats = fprrStats(selected.map((x) => x.attempt));
+    plan.push({
+      bucketKey: key,
+      covariates: bucket.covariates,
+      treatment: treatmentStats,
+      control: {
+        available: bucket.control.length,
+        selected: selected.length,
+        ...controlStats,
+      },
+      selectedControlIndices: selected.map((x) => x.idx),
+    });
+    treatmentTotal += treatmentStats.n;
+    controlSelectedTotal += controlStats.n;
+    controlAvailableTotal += bucket.control.length;
+  }
+  return {
+    method: "observed-matched-control-plan",
+    seed,
+    matchKeys,
+    tolerances,
+    nPerKey,
+    buckets: plan,
+    totals: {
+      buckets: plan.length,
+      treatment: treatmentTotal,
+      controlSelected: controlSelectedTotal,
+      controlAvailable: controlAvailableTotal,
+    },
+    payloadOmitted: true,
+    causalClaim: false,
+    notice: "관측 비교 계획이며 인과 증명이 아님. 페이로드·개인정보는 포함하지 않음.",
+  };
+}
+
+/**
+ * Multi-layer lookup status. Failed/timeout/error/unavailable layers are never
+ * merged into "miss". `absentEverywhereProven` is true only when every
+ * applicable layer answered and every answer was "miss".
+ *
+ * @param {object} req { payloadDigest, gtin?, labelId?, layers }
+ *   layers: array of { name, claimType?, query(ctx) } or object map name -> fn/object
+ */
+function queryMultiLayerStatus({ payloadDigest, gtin = null, labelId = null, layers = {} } = {}) {
+  if (typeof payloadDigest !== "string" || payloadDigest.trim() === "") {
+    throw new Error("INVALID_PAYLOAD_DIGEST");
+  }
+  const defs = Array.isArray(layers)
+    ? layers.map((l) => [l?.name ?? l?.layer ?? "unnamed", l ?? {}])
+    : Object.entries(layers ?? {}).map(([name, v]) => [name, typeof v === "function" ? { query: v } : (v ?? {})]);
+  const STATUS_ALIASES = {
+    hit: "hit", answered: "hit", found: "hit",
+    miss: "miss", not_found: "miss",
+    unavailable: "unavailable", failed: "unavailable", fail: "unavailable",
+    timeout: "timeout",
+    error: "error",
+    not_applicable: "not_applicable", na: "not_applicable",
+  };
+  const normalized = [];
+  for (const [name, def] of defs) {
+    const claimType = def.claimType ?? "same_bytes";
+    let raw;
+    if (typeof def.query === "function") {
+      try {
+        raw = def.query({ payloadDigest, gtin, labelId });
+        if (raw && typeof raw.then === "function") {
+          raw = { status: "error", reason: "ASYNC_LAYER_NOT_SUPPORTED" };
+        }
+      } catch (err) {
+        raw = { status: "error", reason: err instanceof Error ? err.message : String(err) };
+      }
+    } else {
+      raw = { status: def.status, reason: def.reason };
+    }
+    const rawStatus = typeof raw === "string" ? raw : raw?.status;
+    const status = STATUS_ALIASES[String(rawStatus).toLowerCase()] ?? null;
+    if (!status) {
+      normalized.push({ name, claimType, status: "error", answered: false, reason: `UNKNOWN_STATUS:${String(rawStatus)}` });
+      continue;
+    }
+    const entry = { name, claimType, status, answered: status === "hit" || status === "miss" };
+    const reason = typeof raw === "object" ? raw.reason : undefined;
+    if (reason != null) entry.reason = String(reason);
+    normalized.push(entry);
+  }
+  const applicable = normalized.filter((l) => l.status !== "not_applicable");
+  const answered = applicable.filter((l) => l.answered);
+  const hits = applicable.filter((l) => l.status === "hit").length;
+  const misses = applicable.filter((l) => l.status === "miss").length;
+  const failedLayers = applicable.filter((l) => !l.answered);
+  const complete = applicable.length > 0 && answered.length === applicable.length;
+  const absentEverywhereProven = complete && hits === 0 && misses === applicable.length;
+  return {
+    ok: true,
+    payloadDigest,
+    gtin,
+    labelId,
+    complete,
+    partial: !complete && answered.length > 0,
+    absentEverywhereProven,
+    summary: {
+      total: normalized.length,
+      applicable: applicable.length,
+      answered: answered.length,
+      hit: hits,
+      miss: misses,
+      failed: failedLayers.length,
+      notApplicable: normalized.length - applicable.length,
+    },
+    layers: normalized,
+    limitation: "실패·시간초과·미분석 레이어는 없음(miss)으로 합치지 않음.",
+  };
+}
+
+/**
+ * Detects an unexplained first-pass read-rate drop between strata that share
+ * the same covariates (e.g., shift/printer comparison within identical module
+ * dots, contrast and skew buckets). Failed=miss separation and the exact
+ * Clopper-Pearson lower bound are reused. Returns isIsoGrade:false always.
+ *
+ * @param {object} tracker BarcodeTelemetryTracker or {strata:[...], failureLayers?}
+ */
+function detectLayerDisagreement(tracker, {
+  confidenceAlpha = 0.05,
+  minPerStratum = null,
+  covariates = null,
+  targetRate = 0.9,
+  covariateKey = null,
+} = {}) {
+  const kpis = typeof tracker?.computeKpis === "function" ? tracker.computeKpis({ confidenceAlpha }) : tracker;
+  if (!Array.isArray(kpis?.strata)) throw new Error("INVALID_TRACKER_SNAPSHOT");
+  if (!Number.isFinite(confidenceAlpha) || confidenceAlpha <= 0 || confidenceAlpha >= 1) throw new Error("INVALID_ALPHA");
+  const minSamples = minPerStratum ?? clopperPearsonMinSamples(targetRate, 0, confidenceAlpha);
+  if (!Number.isInteger(minSamples) || minSamples < 1) throw new Error("INVALID_MIN_PER_STRATUM");
+
+  const parsed = [];
+  const excluded = [];
+  for (const row of kpis.strata) {
+    if (!Number.isSafeInteger(row.total) || row.total < 0) continue;
+    const n = row.total;
+    const pass = row.pass ?? 0;
+    const fprr = n ? Number((pass / n).toFixed(6)) : 0;
+    const lcl95 = n ? clopperPearsonLowerBound(n, n - pass, confidenceAlpha) : 0;
+    if (n < minSamples) {
+      excluded.push({ stratumKey: row.stratumKey, reason: "INSUFFICIENT_SAMPLES", total: n, minSamples });
+      continue;
+    }
+    const key = covariateKey ? covariateKey(row.stratumKey)
+      : defaultCovariateKey(row.stratumKey, covariates);
+    parsed.push({ stratumKey: row.stratumKey, covariateGroup: key, total: n, pass, fprr, lcl95, row });
+  }
+
+  const groups = new Map();
+  for (const item of parsed) {
+    if (!groups.has(item.covariateGroup)) groups.set(item.covariateGroup, []);
+    groups.get(item.covariateGroup).push(item);
+  }
+  const signals = [];
+  let comparedPairs = 0;
+  for (const [groupKey, items] of groups) {
+    if (items.length < 2) continue;
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const a = items[i], b = items[j];
+        if (a.fprr === b.fprr) continue;
+        comparedPairs++;
+        const higher = a.fprr > b.fprr ? a : b;
+        const lower = a.fprr > b.fprr ? b : a;
+        // One-sided 95% lower bound of the higher stratum exceeds the observed
+        // rate of the lower stratum: the drop is not explained by covariates.
+        if (higher.lcl95 > lower.fprr) {
+          signals.push({
+            code: "UNEXPLAINED_READ_RATE_DROP",
+            covariateGroup: groupKey,
+            drop: Number((higher.fprr - lower.fprr).toFixed(6)),
+            higher: { stratumKey: higher.stratumKey, total: higher.total, pass: higher.pass, fprr: higher.fprr, lcl95: higher.lcl95 },
+            lower: { stratumKey: lower.stratumKey, total: lower.total, pass: lower.pass, fprr: lower.fprr, lcl95: lower.lcl95 },
+            reason: "하위 stratum의 관측 판독률이 상위 stratum의 단측 LCL 아래",
+          });
+        }
+      }
+    }
+  }
+  return {
+    signals,
+    isIsoGrade: false,
+    notice: "관측 이상 신호이며 실물 ISO 등급 대체가 아님",
+    confidenceAlpha,
+    minPerStratum: minSamples,
+    comparedPairs,
+    evaluatedStrata: parsed.map((p) => ({
+      stratumKey: p.stratumKey, covariateGroup: p.covariateGroup, total: p.total, pass: p.pass, fprr: p.fprr, lcl95: p.lcl95,
+    })),
+    excluded,
+    failureLayers: kpis.failureLayers ?? null,
+  };
+}
+
+function defaultCovariateKey(stratumKey, covariates) {
+  const key = String(stratumKey);
+  if (typeof covariates === "function") return covariates(key);
+  const segs = key.split("|");
+  if (Array.isArray(covariates) && covariates.length > 0 && covariates.every((c) => Number.isInteger(c))) {
+    return covariates.map((i) => segs[i] ?? "").join("|");
+  }
+  if (Array.isArray(covariates) && covariates.length > 0 && covariates.every((c) => typeof c === "string") &&
+      segs.some((s) => s.includes("="))) {
+    const map = Object.fromEntries(segs.map((s) => {
+      const idx = s.indexOf("=");
+      return idx > 0 ? [s.slice(0, idx), s.slice(idx + 1)] : [s, ""];
+    }));
+    return covariates.map((k) => `${k}=${map[k] ?? ""}`).join("|");
+  }
+  // Default: all pipe segments except the last are covariates; the last segment
+  // is the compared dimension (e.g. shift/printer). "P1|SHIFT1" -> covariate "P1".
+  return segs.length > 1 ? segs.slice(0, -1).join("|") : segs[0];
+}
+
+const FRESHNESS_LAYERS = Object.freeze([
+  {
+    name: "embeddedReader", version: "zxing-wasm 3.1.9",
+    detail: "commit 2c002980a06a7159f30965837ad8fe91ce060101", maxAgeHours: 2160,
+    aliases: ["reader"],
+  },
+  {
+    name: "gs1Release", version: GS1_RELEASE_DEFAULT,
+    detail: "GS1 General Specifications", maxAgeHours: 8760,
+    aliases: ["gs1"],
+  },
+  {
+    name: "profileGeneration", version: "1.0.0",
+    detail: `printer profiles + SST presets (GS1 ${GS1_RELEASE_DEFAULT})`, maxAgeHours: 8760,
+    aliases: ["profiles", "profilesAndPresets"],
+  },
+  {
+    name: "gs1OracleFixture", version: "b8c559a796b82f95343aa1769c383ac3debccab4/d8d212a56f1c11d50fdd1a43ed6bb5176f64554e",
+    detail: "GS1 Barcode Syntax Engine oracle fixture pins", maxAgeHours: 8760,
+    aliases: ["oracle", "gs1Oracle"],
+  },
+  {
+    name: "standards", version: "ISO/IEC 15416:2025, 15415:2024, 29158:2025, 16022:2024, 18004:2024",
+    detail: "edition references bundled in docs/standards-and-math.md", maxAgeHours: 8760,
+    aliases: ["isoStandards"],
+  },
+  {
+    name: "engineLabel", version: BQA_ENGINE_VERSION,
+    detail: "BQA engine and embedded label version", maxAgeHours: 2160,
+    aliases: ["engine", "dbLabel"],
+  },
+]);
+
+/**
+ * Structured generation ladder (0.1.0 -> 0.2.0 -> 0.2.1) from docs/verification.md.
+ * Synthetic fixture results only.
+ */
+function generationLadder() {
+  const generations = [
+    {
+      version: "0.1.0",
+      standard: { clean: { correct: 30, total: 90 }, degraded: { correct: 326, total: 1170 } },
+      extended: null,
+      notes: "baseline default path (Code 128 focused)",
+    },
+    {
+      version: "0.2.0",
+      standard: { clean: { correct: 90, total: 90 }, degraded: { correct: 981, total: 1170 } },
+      extended: { clean: { correct: 96, total: 96 }, degraded: { correct: 1091, total: 1248 } },
+      notes: "embedded ZXing-C++ verification and recognition cascade",
+    },
+    {
+      version: "0.2.1",
+      standard: { clean: { correct: 90, total: 90 }, degraded: { correct: 981, total: 1170 } },
+      extended: { clean: { correct: 96, total: 96 }, degraded: { correct: 1091, total: 1248 } },
+      notes: "GS1 syntax oracle cross-check: 30 synthetic cases / 60 verdicts; zero runtime dependency unchanged",
+      oracleCrossCheck: { cases: 30, verdicts: 60, sameDecision: 23, differences: 7 },
+    },
+  ];
+  const rateDiff = (a, b) => (a && b ? Number((b.correct / b.total - a.correct / a.total).toFixed(4)) : null);
+  const pairs = [
+    {
+      from: "0.1.0", to: "0.2.0", bothLoaded: true, comparable: true,
+      deltas: {
+        standardCleanRate: rateDiff(generations[0].standard.clean, generations[1].standard.clean),
+        standardDegradedRate: rateDiff(generations[0].standard.degraded, generations[1].standard.degraded),
+        standardCleanCorrect: 60,
+        standardDegradedCorrect: 655,
+      },
+    },
+    {
+      from: "0.2.0", to: "0.2.1", bothLoaded: true, comparable: true,
+      deltas: { standardCleanRate: 0, standardDegradedRate: 0, extendedDegradedRate: 0, standardDegradedCorrect: 0 },
+      basis: "oracle cross-check added; benchmark fixture unchanged",
+    },
+  ];
+  return {
+    source: "docs/verification.md",
+    generations,
+    pairs,
+    notice: "합성 시험 수치는 현장 첫 판독률이나 인증이 아님",
+  };
+}
+
+/**
+ * Offline reader/standard/profile freshness gate. No network or auto-download:
+ * statuses are fresh | stale | unknown based only on hostFacts timestamps and
+ * observed versions. `strict: true` blocks when any layer is stale or unknown.
+ */
+function checkReaderFreshness({
+  now = Date.now(),
+  hostFacts = {},
+  strict = false,
+  maxAgeHours = null,
+} = {}) {
+  if (!Number.isFinite(now)) throw new Error("INVALID_NOW");
+  const layers = [];
+  for (const layer of FRESHNESS_LAYERS) {
+    let fact = hostFacts?.[layer.name];
+    if (fact == null) {
+      for (const alias of layer.aliases) {
+        if (hostFacts?.[alias] != null) { fact = hostFacts[alias]; break; }
+      }
+    }
+    if (fact == null) fact = hostFacts?.layers?.[layer.name] ?? null;
+    const entry = {
+      layer: layer.name,
+      version: layer.version,
+      detail: layer.detail,
+      status: "unknown",
+      ageHours: null,
+      maxAgeHours: layer.maxAgeHours,
+      source: fact ? "hostFacts" : "bundled",
+    };
+    if (fact && typeof fact === "object") {
+      const observed = fact.observedVersion ?? fact.buildId ?? fact.release ?? (typeof fact.version === "string" ? fact.version : null);
+      const tsRaw = fact.retrievedAt ?? fact.publishedAt ?? fact.checkedAt ?? fact.observedAt ?? null;
+      if (tsRaw != null) {
+        const ts = Date.parse(tsRaw);
+        if (!Number.isFinite(ts)) {
+          entry.reason = "INVALID_TIMESTAMP";
+        } else {
+          entry.ageHours = Number(Math.max(0, (now - ts) / 3_600_000).toFixed(2));
+          entry.maxAgeHours = fact.maxAgeHours ?? (maxAgeHours && typeof maxAgeHours === "object" ? maxAgeHours[layer.name] : null) ?? maxAgeHours ?? layer.maxAgeHours;
+        }
+      }
+      if (observed != null) entry.observedVersion = String(observed);
+      const drift = observed != null && layer.version && String(observed) !== layer.version;
+      if (drift) {
+        entry.status = "stale";
+        entry.reason = "VERSION_DRIFT";
+      } else if (entry.ageHours != null) {
+        entry.status = entry.ageHours <= entry.maxAgeHours ? "fresh" : "stale";
+        if (entry.status === "stale") entry.reason = "AGE_EXCEEDED";
+      } else if (!entry.reason) {
+        entry.status = "unknown";
+        entry.reason = "NO_TIMESTAMP";
+      }
+    } else if (fact == null) {
+      entry.reason = "NO_HOST_FACT";
+    }
+    layers.push(entry);
+  }
+  const staleLayers = layers.filter((l) => l.status === "stale").map((l) => l.layer);
+  const unknownLayers = layers.filter((l) => l.status === "unknown").map((l) => l.layer);
+  const backend = {
+    status: typeof globalThis.WebAssembly !== "undefined" ? "wasm" : "unavailable",
+    wasmAvailable: typeof globalThis.WebAssembly !== "undefined",
+    readerLoaded: hostFacts?.readerLoaded ?? hostFacts?.backend?.readerLoaded ?? null,
+  };
+  return {
+    checkedAt: new Date(now).toISOString(),
+    strict: Boolean(strict),
+    layers,
+    staleLayers,
+    unknownLayers,
+    gate: {
+      mode: strict ? "block" : "warn",
+      blocked: Boolean(strict) && (staleLayers.length > 0 || unknownLayers.length > 0),
+    },
+    backend,
+    generationLadder: generationLadder(),
+    networkCalls: 0,
+    notice: "자동 다운로드·네트워크 갱신 없음. strict:true일 때만 stale/unknown 레이어가 승인을 막음(기본 warn).",
+  };
 }
 
 // === lib/browser/mes-plugin.mjs ===
@@ -6690,7 +8938,7 @@ function installMesBarcodePlugin(config = {}) {
   };
 }
 
-  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, runVisionCascade, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
+  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, analyzeArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, buildMatchedControlSample, queryMultiLayerStatus, detectLayerDisagreement, generationLadder, checkReaderFreshness, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
   if (typeof globalScope !== "undefined") globalScope.MesBarcodeBqa = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);
