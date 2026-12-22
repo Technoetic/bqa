@@ -50,9 +50,9 @@ for (const ctrl of AUDIT_CONTROLS) {
   assertOk(`docs/controls.md documents ${ctrl.id}`, controlsDoc.includes(`**${ctrl.id}**`));
 }
 
-// 3. All 50 references present in docs/references.md
+// 3. All 59 references present in docs/references.md
 const refsDoc = readText("docs/references.md");
-for (let n = 1; n <= 50; n++) {
+for (let n = 1; n <= 59; n++) {
   assertOk(`docs/references.md contains #${n}`, new RegExp(`^${n}\\.\\s+\\*\\*`, "m").test(refsDoc));
 }
 
@@ -137,4 +137,4 @@ if (errors.length > 0) {
   for (const e of errors) console.error("  -", e);
   process.exit(1);
 }
-console.log(`PARITY OK: v${pkg.version}, 21/21 controls, 50/50 references, 3 skills, dist bundles fresh, 0 hygiene issues.`);
+console.log(`PARITY OK: v${pkg.version}, 21/21 controls, 59/59 references, 3 skills, dist bundles fresh, 0 hygiene issues.`);

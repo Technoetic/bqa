@@ -1,7 +1,7 @@
 {
   "name": "mes-barcode-bqa",
-  "version": "0.2.1",
-  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls.",
+  "version": "0.3.0",
+  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. Opt-in v0.3.0 artwork, breakdown, Digital Link and offline contracts.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -25,7 +25,9 @@
     "benchmark": "node scripts/benchmark-labels.mjs",
     "verify:labels": "node scripts/verify-labels.mjs",
     "verify:camera": "node scripts/verify-camera.mjs",
-    "verify": "npm run check:browser && npm run parity && npm test && npm run verify:labels && npm run verify:camera && node scripts/benchmark-labels.mjs --check && node scripts/benchmark-labels.mjs --extended --check"
+    "verify:digital-link": "node scripts/check-digital-link-oracle.mjs",
+    "verify:breakdown": "node scripts/bench-breakdown.mjs --check",
+    "verify": "npm run check:browser && npm run parity && npm test && npm run verify:labels && npm run verify:camera && npm run verify:digital-link && npm run verify:breakdown && node scripts/benchmark-labels.mjs --check && node scripts/benchmark-labels.mjs --extended --check"
   },
   "keywords": [
     "barcode",

@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "source": "GS1 Digital Link URI standard examples and independently recorded expectations (no external package, network or resolver call)",
+  "cases": [
+    {
+      "id": "path-basic",
+      "input": "https://id.gs1.org/01/09506000134352/21/12345",
+      "options": {},
+      "expect": {
+        "ok": true,
+        "format": "digital-link",
+        "byAi": { "01": "09506000134352", "21": "12345" },
+        "canonicalElementString": "01095060001343522112345",
+        "gtin": "09506000134352",
+        "serialNo": "12345"
+      }
+    },
+    {
+      "id": "path-lot-date-query",
+      "input": "https://example.com/01/09506000134352/10/LOT009?17=271231&21=SN00042",
+      "options": {},
+      "expect": {
+        "ok": true,
+        "format": "digital-link",
+        "byAi": { "01": "09506000134352", "10": "LOT009", "17": "271231", "21": "SN00042" },
+        "canonicalElementString": "010950600013435210LOT009\u001d1727123121SN00042",
+        "gtin": "09506000134352",
+        "lotId": "LOT009",
+        "serialNo": "SN00042"
+      }
+    },
+    {
+      "id": "compressed-query",
+      "input": "https://example.com?01=09506000134352&10=LOT009&17=271231&21=SN00042",
+      "options": {},
+      "expect": {
+        "ok": true,
+        "format": "digital-link-compressed",
+        "byAi": { "01": "09506000134352", "10": "LOT009", "17": "271231", "21": "SN00042" },
+        "canonicalElementString": "010950600013435210LOT009\u001d1727123121SN00042",
+        "gtin": "09506000134352",
+        "lotId": "LOT009",
+        "serialNo": "SN00042"
+      }
+    },
+    {
+      "id": "order-variant-path",
+      "input": "https://example.com/21/SN00042/17/271231/10/LOT009/01/09506000134352",
+      "options": {},
+      "expect": {
+        "ok": true,
+        "format": "digital-link",
+        "byAi": { "01": "09506000134352", "10": "LOT009", "17": "271231", "21": "SN00042" },
+        "canonicalElementString": "010950600013435210LOT009\u001d1727123121SN00042"
+      }
+    },
+    {
+      "id": "percent-encoded",
+      "input": "https://example.com/01/09506000134352/10/LOT%2D009/21/SN00042",
+      "options": {},
+      "expect": {
+        "ok": true,
+        "format": "digital-link",
+        "byAi": { "01": "09506000134352", "10": "LOT-009", "21": "SN00042" },
+        "canonicalElementString": "010950600013435210LOT-009\u001d21SN00042"
+      }
+    },
+    {
+      "id": "sscc-00",
+      "input": "https://example.com/00/095060001343520000",
+      "options": {},
+      "expect": {
+        "ok": true,
+        "format": "digital-link",
+        "byAi": { "00": "095060001343520000" },
+        "canonicalElementString": "00095060001343520000",
+        "gtin": null
+      }
+    },
+    {
+      "id": "gln-414",
+      "input": "https://example.com/414/0950600013439",
+      "options": {},
+      "expect": {
+        "ok": true,
+        "format": "digital-link",
+        "byAi": { "414": "0950600013439" },
+        "canonicalElementString": "4140950600013439"
+      }
+    },
+    {
+      "id": "require-https-http",
+      "input": "http://example.com/01/09506000134352",
+      "options": { "requireHttps": true },
+      "expect": { "ok": false, "code": "DL_HTTPS_REQUIRED" }
+    },
+    {
+      "id": "compressed-disallowed",
+      "input": "https://example.com?01=09506000134352",
+      "options": { "compressed": false },
+      "expect": { "ok": false, "code": "DL_COMPRESSED_NOT_ALLOWED" }
+    },
+    {
+      "id": "path-not-compressed",
+      "input": "https://example.com/01/09506000134352",
+      "options": { "compressed": true },
+      "expect": { "ok": false, "code": "DL_NOT_COMPRESSED" }
+    },
+    {
+      "id": "bad-check-digit",
+      "input": "https://example.com/01/09506000134359",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_CHECK_DIGIT_ERROR:01" }
+    },
+    {
+      "id": "bad-date",
+      "input": "https://example.com/01/09506000134352/17/271399",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_DATE_ERROR:17" }
+    },
+    {
+      "id": "duplicate-ai",
+      "input": "https://example.com/01/09506000134352?01=09506000134352",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_DUPLICATE_AI:01" }
+    },
+    {
+      "id": "unknown-ai",
+      "input": "https://example.com/01/09506000134352/99/ABC",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_UNKNOWN_AI:99AB" }
+    },
+    {
+      "id": "bad-scheme",
+      "input": "ftp://example.com/01/09506000134352",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_INVALID_SCHEME" }
+    },
+    {
+      "id": "no-primary-key",
+      "input": "https://example.com/10/LOT009",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_PRIMARY_KEY_REQUIRED" }
+    },
+    {
+      "id": "empty",
+      "input": "https://example.com/",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_EMPTY" }
+    },
+    {
+      "id": "odd-path",
+      "input": "https://example.com/01",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_INVALID_PATH" }
+    },
+    {
+      "id": "bad-encoding",
+      "input": "https://example.com/01/09506000134352/10/%E0%A4%A",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_INVALID_ENCODING" }
+    },
+    {
+      "id": "bad-query",
+      "input": "https://example.com?01",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_INVALID_QUERY" }
+    },
+    {
+      "id": "bad-uri",
+      "input": "not a url",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_INVALID_URI" }
+    },
+    {
+      "id": "credentials",
+      "input": "https://user:pass@example.com/01/09506000134352",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_CREDENTIALS_NOT_ALLOWED" }
+    },
+    {
+      "id": "fragment",
+      "input": "https://example.com/01/09506000134352/21/12345#frag",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_FRAGMENT_NOT_ALLOWED" }
+    },
+    {
+      "id": "character-set",
+      "input": "https://example.com/01/09506000134352/10/LOT%20009",
+      "options": {},
+      "expect": { "ok": false, "code": "DL_CHARACTER_SET_ERROR:10" }
+    }
+  ]
+}

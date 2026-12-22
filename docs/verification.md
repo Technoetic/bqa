@@ -10,6 +10,8 @@ Run `npm run verify` from a clean checkout using Node.js 22.16 or later. No pack
 | `node scripts/verify-camera.mjs --details` | 32 single-symbol and eight two-symbol 1280×720 frames. Includes identical Code 128 labels, neighboring QR, Data Matrix and Code 39, in both orders. |
 | `node scripts/benchmark-labels.mjs --details` | 90 controls and 1,170 degraded images across Code 128, QR and Data Matrix. |
 | `node scripts/benchmark-labels.mjs --extended --details` | 96 controls and 1,248 degraded images across all eight formats. Includes check digits, Korean text, separator bytes and four QR ECC settings. |
+| `node scripts/check-digital-link-oracle.mjs` | 24 recorded GS1 Digital Link input → expectation vectors (7 accepted path/compressed/SSCC/GLN cases with round-trip, 17 explicit `DL_*` rejections). No package, network or resolver call. |
+| `node scripts/bench-breakdown.mjs --check` | Representative breakdown-threshold axes (13 axes, 162 frames, 3 frames/point): 90% read-rate thresholds and 0 misreads. Full 14-axis grid is available locally via `barcode-bqa breakdown`. |
 | `node scripts/barcode-bqa.mjs demo --out workbench.html` | Offline browser checks for approval, pitch selection, photo matching, scanner input and confidence bounds. |
 
 To independently parse the generated files, run the following in an isolated directory or with a new output directory. The optional Python checker was exercised with Pillow 12.3.0 and zxing-cpp 3.2.2. It uses the native Python binding and a separate PNG reader. The embedded WASM reader and that binding share the ZXing-C++ codebase. They provide separate execution paths but no independent algorithmic diversity. Each format also has its own in-project verifier.
@@ -66,6 +68,19 @@ node scripts/check-gs1-oracle.mjs ../gs1-syntax-engine ../gs1-syntax-dictionary
 ```
 
 Run the example from the BQA repository, or supply absolute paths to pre-existing checkouts outside it. The verifier checks both revisions and the dictionary SHA-256, compiles only the pinned Git objects in a temporary directory, then compares all 60 native decisions and cleans up. It does not refresh expected results automatically; review upstream differences before changing the fixture.
+
+## v0.3.0 opt-in additions (offline checks)
+
+The v0.3.0 additions are opt-in and leave the 0.2.1 baseline above unchanged (13 degradation cases, 21 static controls, 8 `FAILURE_LAYERS`, default approval/print/storage, same benchmark floors). The Node suite now contains 22 test files / 102 top-level `test()` cases (16 files / 77 cases plus 6 new files / 25 cases: artwork 660nm, breakdown threshold, GS1 Digital Link/AIM, closed-set & binarization vote, verifier parameter schema, offline contracts).
+
+- **GS1 Digital Link offline fixture** (`test/fixtures/gs1-digital-link/cases.json`, 24 cases): path and compressed query forms, order-independent canonical element string with `0x1D` separators, percent-encoding, SSCC-00 and GLN-414 primary keys, and 17 explicit `DL_*` error codes (check digit, date, duplicate AI, unknown AI, scheme/HTTPS, encoding, credentials, fragment, character set, primary key). `node scripts/check-digital-link-oracle.mjs` replays it and checks canonical element string → URI → same `byAi` round-trips. No external package or resolver is used; these are recorded expectations, not a third-party conformance certification.
+- **Breakdown threshold** (`node scripts/bench-breakdown.mjs --check`, Data Matrix `BQA-DM-036`, 3 dots, 162 frames, seed 42): 90% read-rate thresholds on representative points were modulePx 1 px/module, rotation 45°, defocus 1 px, motion blur 4 px, noise 48 gray-levels, contrast 0.1×, dot gain −30%, damage 7%, JPEG quality 20, plane tilt 40°, cylinder arc 90°, wave 0.5 module, crumple 0.5 module, inverted frame accepted; misreads 0. The check pins conservative floors (e.g., rotation ≥ 30°, noise ≥ 32, damage ≥ 3%, cylinder ≥ 60°) so a regression in any axis fails CI. These are synthetic parametric degradations, not field read rates.
+- **Artwork 660nm approximation** (`test/artwork-660nm.test.mjs`): red/yellow ink is flagged `LOW_660NM_CONTRAST`, cyan and black-on-yellow pass; truncated bar height and quiet-zone intrusion are detected; every result carries `predicted: true`, `isCertification: false`, and the predicted grade object is rejected by `validateIsoVerifierRecord()` (`PREDICTED_GRADE_CANNOT_BE_VERIFIER_RECORD`).
+- **Closed set and Tier 2.5 binarization** (`test/closed-set-and-binarization.test.mjs`): clean QR adopts 4/4 masks; a low-contrast variant falls below the 3-of-4 majority and returns `CONFLICTING_BINARIZATION_RESULTS`; registered payload digest passes, an unregistered digest returns `NOT_IN_CLOSED_SET` (ok=false, not misread); divergent phase results return `AMBIGUOUS_PHASE_RESULT`.
+- **Verifier parameter schema & composite linkage** (`test/verifier-parameters-strict.test.mjs`): strict ISO/IEC 15415:2024 / 15416:2025 / 29158:2025 ranges, summary-only reflectance histogram, `COMPOSITE_LINKAGE_WITHOUT_LINKED_CODE` warning, legacy records unchanged.
+- **Offline contracts** (`test/offline-contracts.test.mjs`): matched-control seed reproducibility and tolerance bucketing, `failed !== miss` and `absentEverywhereProven` conditions, covariate-grouped `UNEXPLAINED_READ_RATE_DROP` signal with `isIsoGrade:false`, freshness `fresh/stale/unknown` with strict-mode blocking and the 0.1.0 → 0.2.0 → 0.2.1 generation ladder.
+
+The generation ladder returned by `generationLadder()` pins the same synthetic table shown above plus the 0.2.1 row (oracle cross-check added; benchmark fixture unchanged). It is a structured view only and does not change any benchmark floor.
 
 ## What to test on an actual line
 
