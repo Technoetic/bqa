@@ -6,7 +6,7 @@
     "name": "Technoetic"
   },
   "license": "MIT",
-  "repository": "https://github.com/Technoetic/mes-barcode-bqa",
-  "homepage": "https://github.com/Technoetic/mes-barcode-bqa",
+  "repository": "https://github.com/Technoetic/bqa",
+  "homepage": "https://github.com/Technoetic/bqa",
   "icon": "./assets/icon.png"
 }
