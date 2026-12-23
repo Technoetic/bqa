@@ -1,4 +1,4 @@
-/* mes-barcode-bqa v0.3.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
+/* mes-barcode-bqa v0.4.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
 
 (function (globalScope) {
   "use strict";
@@ -14,7 +14,7 @@
  * - Industrial 600 dpi class: 23.6 dots/mm (600 dpi) / 24.0 dots/mm (609.6 dpi)
  */
 
-const BQA_ENGINE_VERSION = "0.3.0";
+const BQA_ENGINE_VERSION = "0.4.0";
 const GS1_RELEASE_DEFAULT = "26.0";
 
 const PRINTER_PROFILES = Object.freeze({
@@ -247,6 +247,783 @@ function code128Capacity(usableWidthMm, dotsPerMm, moduleDots, quietModules = 10
     maxSetBChars: dataCodewords,
     maxSetCDigits: dataCodewords * 2,
   };
+}
+
+// === lib/core/diagnostics.mjs ===
+/**
+ * Structured diagnostics, single-source error code registry, strict RFC 8259 JSON
+ * duplicate-key parser, non-refusal findings channel, and deterministic fault-injection
+ * contract (v0.4.0, isomorphic pure JS, zero node:* imports).
+ *
+ * Conceptually informed by bsafdi/axionMultiPhysics (BSD-3-Clause) error payload,
+ * error-code catalogue generation, non-refusal findings separation, strict JSON
+ * duplicate-key rejection, and warning-stamped fault-injection test hooks.
+ * Clean-room JavaScript implementation; no upstream code is copied.
+ */
+
+const FINDING_KINDS = Object.freeze([
+  "error",
+  "unavailable",
+  "deferred",
+  "warning",
+  "info",
+]);
+
+const _diagFindingKindSet = new Set(FINDING_KINDS);
+
+const FAULT_HOOKS = Object.freeze({
+  wasm_unavailable: "Force Tier-3 embedded offline WASM reader to fail as unavailable.",
+  tier3_timeout: "Force Tier-3 reader stage to return TIER3_TIMEOUT.",
+  binarization_conflict: "Force Tier 2.5 binarization vote to return CONFLICTING_BINARIZATION_RESULTS.",
+  ambiguous_multi_barcode: "Force vision cascade to reject frame as AMBIGUOUS_MULTI_BARCODE.",
+  decode_error: "Force offline reader call to throw a deterministic OFFLINE_READER_ERROR.",
+});
+
+const _diagFaultHookSet = new Set(Object.keys(FAULT_HOOKS));
+
+const ERROR_CODE_AREAS = Object.freeze({
+  compat: "Compatibility gate",
+  digital_link: "GS1 Digital Link",
+  fault: "Fault-injection hooks",
+  geometry: "Symbol geometry & print fit",
+  gs1: "GS1 syntax & AI rules",
+  input: "Input & options",
+  json: "JSON parsing",
+  patch: "RFC 6902 patch",
+  printer: "Printer command emission",
+  profile: "Printer, label & SST profiles",
+  server: "Loopback HTTP service",
+  verifier: "ISO verifier records",
+  vision: "Vision cascade & offline reader",
+});
+
+const _diagRawCatalogue = [
+  {
+    code: "compat.baseline_mismatch",
+    legacyCodes: ["G0_BASELINE_MISMATCH"],
+    kinds: ["error"],
+    paths: ["compat"],
+    whereDefault: "/compat",
+    hint: "Fix the unintended behavioral change, or re-record the G0 baseline in an explicit reviewed commit.",
+    summary: "Observed CLI output, exit status, or artifact digest differs from the committed G0 baseline.",
+  },
+  {
+    code: "compat.mask_expansion_forbidden",
+    legacyCodes: ["G0_MASK_EXPANSION"],
+    kinds: ["error"],
+    paths: ["compat"],
+    whereDefault: "/masks",
+    hint: "Remove nondeterminism or pass --allow-new-masks only for a reviewed timing/run-identity leaf.",
+    summary: "Recording attempted to add a new masked key or mask a non-timing/non-identity leaf.",
+  },
+  {
+    code: "compat.non_reproducible",
+    legacyCodes: ["G0_NON_REPRODUCIBLE"],
+    kinds: ["error"],
+    paths: ["compat"],
+    whereDefault: "/compat",
+    hint: "Eliminate path-length or run-order dependence before recording a Tier B byte baseline.",
+    summary: "Two runs of the same input in different output directories produced differing unmasked bytes.",
+  },
+  {
+    code: "digital_link.invalid_uri",
+    legacyCodes: ["DL_INVALID_URI", "DL_EMPTY", "DL_INVALID_SCHEME", "DL_HTTPS_REQUIRED", "DL_CREDENTIALS_NOT_ALLOWED", "DL_FRAGMENT_NOT_ALLOWED", "DL_INVALID_ENCODING"],
+    kinds: ["error"],
+    paths: ["cli", "api"],
+    whereDefault: "/payload",
+    hint: "Supply a valid GS1 Digital Link HTTP/HTTPS URI without userinfo credentials or fragments.",
+    summary: "GS1 Digital Link URI failed scheme, structure, credential, or fragment validation.",
+  },
+  {
+    code: "digital_link.syntax_error",
+    legacyCodes: ["DL_DUPLICATE_AI", "DL_PRIMARY_KEY_REQUIRED", "DL_INVALID_AI_KEY", "DL_INVALID_PATH", "DL_INVALID_QUERY", "DL_COMPRESSED_NOT_ALLOWED", "DL_NOT_COMPRESSED", "DL_PARSE_ERROR", "DL_INVALID_BUILD_INPUT", "DL_INVALID_COMPRESSED_OPTION"],
+    kinds: ["error"],
+    paths: ["cli", "api"],
+    whereDefault: "/payload",
+    hint: "Check primary key AI (00/01/253/255/401/402/414/415/417), Mod-10 check digits, dates, and duplicate AIs.",
+    summary: "GS1 Digital Link path or compressed query violated AI uniqueness, primary key, check digit, or value grammar.",
+  },
+  {
+    code: "fault.hook_active",
+    legacyCodes: ["FAULT_HOOK_ACTIVE"],
+    kinds: ["warning"],
+    paths: ["api", "cli"],
+    whereDefault: "/faultHook",
+    hint: "Unset BQA_TEST_FAULT outside deterministic fault-injection tests.",
+    summary: "A deterministic test fault-injection hook is active and forced a synthetic failure path.",
+  },
+  {
+    code: "fault.unknown_hook",
+    legacyCodes: ["UNKNOWN_FAULT_HOOK"],
+    kinds: ["error"],
+    paths: ["api", "cli"],
+    whereDefault: "/faultHook",
+    hint: "Use one of the documented BQA_TEST_FAULT hook names or unset the variable.",
+    summary: "An unrecognized deterministic fault-injection hook name was supplied.",
+  },
+  {
+    code: "geometry.bar_height_too_small",
+    legacyCodes: ["BAR_HEIGHT", "BAR_HEIGHT_TOO_SMALL"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "rest"],
+    whereDefault: "/barHeightMm",
+    hint: "Increase barHeightMm / --bar-height to at least the active SST preset minimum bar height.",
+    summary: "Linear barcode bar height falls below the configured minimum height.",
+  },
+  {
+    code: "geometry.bitmap_budget_exceeded",
+    legacyCodes: ["BITMAP_BUDGET_EXCEEDED"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "rest"],
+    whereDefault: "/labelSpec",
+    hint: "Reduce label dimensions or moduleDots so the rendered 1-bit bitmap stays within 4,000,000 pixels.",
+    summary: "Rendered 1-bit barcode bitmap exceeds the 4-megapixel safety budget.",
+  },
+  {
+    code: "geometry.does_not_fit",
+    legacyCodes: ["DOES_NOT_FIT"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "rest"],
+    whereDefault: "/moduleDots",
+    hint: "Use `barcode-bqa plan` to select a smaller integer moduleDots, a wider labelSpecId, or a 2D symbology.",
+    summary: "Symbol plus quiet zones, HRI, and label margins exceed the printable label dimensions.",
+  },
+  {
+    code: "geometry.invalid_symbol_grid",
+    legacyCodes: ["INVALID_SYMBOL_GRID", "INVALID_LABEL_SPEC", "INVALID_BITMAP"],
+    kinds: ["error"],
+    paths: ["approval", "api"],
+    whereDefault: "/symbols",
+    hint: "Provide positive integer moduleDots, valid 0/1 module bits, and finite label dimensions <= 500 mm.",
+    summary: "Symbol grid or physical label dimensions are malformed or out of bounds.",
+  },
+  {
+    code: "geometry.non_integer_dots",
+    legacyCodes: ["NON_INTEGER_DOTS"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "rest"],
+    whereDefault: "/moduleDots",
+    hint: "Choose a positive integer moduleDots (fractional dot pitches cause bar-width beat distortion).",
+    summary: "Requested moduleDots is not a positive integer.",
+  },
+  {
+    code: "geometry.quiet_zone_too_small",
+    legacyCodes: ["QUIET_ZONE_TOO_SMALL"],
+    kinds: ["error"],
+    paths: ["approval", "api"],
+    whereDefault: "/labelSpec/marginMm",
+    hint: "Keep quiet zones >= 10X for linear codes (min 7X), >= 4X for QR, and >= 1X for Data Matrix.",
+    summary: "Configured quiet zone violates minimum symbology margin requirements.",
+  },
+  {
+    code: "geometry.unsafe_bwr_ratio",
+    legacyCodes: ["UNSAFE_BWR_RATIO"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "rest"],
+    whereDefault: "/bwrDots",
+    hint: "Keep integer bwrDots >= 0 and <= 20% of moduleDots, and apply software BWR only to 1D linear symbols.",
+    summary: "Bar width reduction exceeds the safe 20% ratio or was requested for a 2D matrix symbol.",
+  },
+  {
+    code: "geometry.x_outside_profile",
+    legacyCodes: ["X_OUTSIDE_PROFILE", "NO_INTEGER_DOT_CANDIDATE"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "rest"],
+    whereDefault: "/moduleDots",
+    hint: "Select an integer moduleDots whose physical X-dimension (k / dotsPerMm) lies inside the SST [minXmm, maxXmm] range, or switch to a 300 dpi printer profile.",
+    summary: "Physical X-dimension falls outside the active SST preset range or no integer dot candidate exists.",
+  },
+  {
+    code: "gs1.invalid_aim_prefix",
+    legacyCodes: ["GS1_INVALID_AIM_PREFIX"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "api"],
+    whereDefault: "/payload",
+    hint: "Use one of the supported GS1 AIM symbology identifiers (]C1, ]d2, ]Q3, ]e0) or omit non-GS1 prefixes.",
+    summary: "Payload carries an unsupported or non-GS1 AIM symbology identifier.",
+  },
+  {
+    code: "gs1.syntax_or_policy_error",
+    legacyCodes: ["GS1_CHECK_DIGIT_ERROR", "GS1_MISSING_REQUIRED_AI", "GS1_INVALID_DATE", "GS1_DUPLICATE_AI", "GS1_TRAILING_SEPARATOR"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "rest"],
+    whereDefault: "/payload",
+    hint: "Verify Mod-10 check digits, YYMMDD dates, ASCII 0x1D (GS) separators after variable-length AIs, and requiredAis.",
+    summary: "GS1 element string violated AI syntax, check digit, separator, or MES required-AI rules.",
+  },
+  {
+    code: "input.invalid_option",
+    legacyCodes: ["INVALID_OPTION", "INVALID_PAYLOAD_TYPE", "INVALID_PAYLOAD_UTF8", "CONFLICTING_PAYLOADS", "INVALID_HRI", "INVALID_COPIES", "INVALID_BASE64", "INVALID_TRIALS", "INVALID_STRESS_POLICY"],
+    kinds: ["error"],
+    paths: ["cli", "rest", "api"],
+    whereDefault: "/",
+    hint: "Check parameter types, UTF-8/Base64 encoding, and documented CLI/REST ranges.",
+    summary: "Request option, payload encoding, or stress policy parameter is invalid.",
+  },
+  {
+    code: "json.depth_exceeded",
+    legacyCodes: ["JSON_DEPTH_EXCEEDED"],
+    kinds: ["error"],
+    paths: ["cli", "rest", "patch"],
+    whereDefault: "/",
+    hint: "Keep JSON documents nested to at most 64 levels.",
+    summary: "JSON input exceeded the maximum permitted nesting depth.",
+  },
+  {
+    code: "json.duplicate_key",
+    legacyCodes: ["DUPLICATE_JSON_KEY"],
+    kinds: ["error"],
+    paths: ["cli", "rest", "patch"],
+    whereDefault: "/",
+    hint: "Remove duplicate object keys; standard JSON.parse would silently keep only the last value.",
+    summary: "JSON object repeated a member name at the reported JSON Pointer.",
+  },
+  {
+    code: "json.parse_error",
+    legacyCodes: ["INVALID_JSON", "INVALID_JSON_OBJECT", "INVALID_JSON_UTF8"],
+    kinds: ["error"],
+    paths: ["cli", "rest", "patch"],
+    whereDefault: "/",
+    hint: "Supply valid UTF-8 RFC 8259 JSON representing a JSON object.",
+    summary: "Input could not be decoded as valid UTF-8 JSON or was not a JSON object.",
+  },
+  {
+    code: "patch.operation_failed",
+    legacyCodes: ["PATCH_OPERATION_FAILED", "PATCH_INVALID_SPEC"],
+    kinds: ["error"],
+    paths: ["cli", "patch"],
+    whereDefault: "/0",
+    hint: "Check RFC 6902 operation syntax (add/remove/replace/move/copy/test), RFC 6901 pointer path, and target existence; no output was written.",
+    summary: "An atomic RFC 6902 JSON Patch operation failed or its patched result failed validation.",
+  },
+  {
+    code: "printer.invalid_job",
+    legacyCodes: ["PRINTER_INVALID_ARTIFACT", "PRINTER_INVALID_COPIES", "PRINTER_INVALID_PITCH"],
+    kinds: ["error"],
+    paths: ["cli", "rest", "api"],
+    whereDefault: "/artifact",
+    hint: "Pass an unmodified, in-memory issued approval artifact with valid integer copies (1..9999) and positive pitch.",
+    summary: "Printer packet generation rejected a stale, forged, or misconfigured approval artifact.",
+  },
+  {
+    code: "profile.unknown_preset",
+    legacyCodes: ["UNKNOWN_PRINTER_PROFILE", "UNKNOWN_LABEL_SPEC", "UNKNOWN_SST_PRESET"],
+    kinds: ["error"],
+    paths: ["approval", "cli", "rest"],
+    whereDefault: "/printerProfileId",
+    hint: "Run `barcode-bqa profiles` to list valid printerProfileId, labelSpecId, and sstPresetId identifiers.",
+    summary: "Requested printer profile, label specification, or SST preset identifier does not exist.",
+  },
+  {
+    code: "server.auth_or_transport",
+    legacyCodes: ["UNAUTHORIZED", "BODY_TOO_LARGE", "NON_LOOPBACK_HOST_FORBIDDEN", "BQA_SERVER_TOKEN_TOO_SHORT", "NOT_FOUND", "INVALID_URL"],
+    kinds: ["error"],
+    paths: ["rest"],
+    whereDefault: "/",
+    hint: "Bind only to loopback (127.0.0.1/::1/localhost), supply a >= 16-char Bearer token, and stay within body size caps.",
+    summary: "Loopback HTTP service rejected the host binding, authentication header, route, or request body size.",
+  },
+  {
+    code: "verifier.invalid_record",
+    legacyCodes: ["SYNTHETIC_DECODE_CANNOT_BE_ISO_GRADE", "PREDICTED_GRADE_CANNOT_BE_VERIFIER_RECORD", "RAW_IMAGE_DATA_FORBIDDEN", "COMPOSITE_LINKAGE_WITHOUT_LINKED_CODE"],
+    kinds: ["error", "warning"],
+    paths: ["verifier", "rest", "api"],
+    whereDefault: "/overallGrade",
+    hint: "Record only calibrated physical ISO/IEC 15415/15416/29158 verifier outputs with summary reflectance statistics (no raw pixel arrays or predicted grades).",
+    summary: "ISO verifier record failed schema, calibration-separation, or composite-linkage checks.",
+  },
+  {
+    code: "vision.ambiguous_multi_barcode",
+    legacyCodes: ["AMBIGUOUS_MULTI_BARCODE", "AMBIGUOUS_PHASE_RESULT"],
+    kinds: ["error"],
+    paths: ["vision", "rest", "api"],
+    whereDefault: "/gray",
+    hint: "Isolate a single barcode inside the aim line or tighten ROI framing; ambiguous scenes are rejected fail-closed.",
+    summary: "Multiple barcodes or conflicting phase decodes were observed in the same frame.",
+  },
+  {
+    code: "vision.binarization_conflict",
+    legacyCodes: ["CONFLICTING_BINARIZATION_RESULTS"],
+    kinds: ["error"],
+    paths: ["vision", "api"],
+    whereDefault: "/binarizationVote",
+    hint: "Improve illumination/contrast or inspect the printed label; fewer than 3 of 4 binarization masks agreed.",
+    summary: "Tier 2.5 multi-stage binarization vote failed to achieve 3-of-4 consensus.",
+  },
+  {
+    code: "vision.cascade_fallback_used",
+    legacyCodes: ["CASCADE_FALLBACK_USED"],
+    kinds: ["info"],
+    paths: ["vision", "api"],
+    whereDefault: "/cascadeStage",
+    hint: "Inspect cascadeAttempts to see why earlier fast-path stages did not decode.",
+    summary: "A fallback tier (Tier 2, Tier 2.5, or Tier 3) rescued decoding after earlier stages produced no read.",
+  },
+  {
+    code: "vision.closed_set_rejected",
+    legacyCodes: ["NOT_IN_CLOSED_SET", "INVALID_CLOSED_SET"],
+    kinds: ["error"],
+    paths: ["vision", "api"],
+    whereDefault: "/closedSet",
+    hint: "Supply valid 64-hex SHA-256 payload digests and verify the scanned label belongs to the authorized batch.",
+    summary: "Decoded payload digest did not match the opt-in closed-set allowlist or closedSet input was malformed.",
+  },
+  {
+    code: "vision.invalid_input",
+    legacyCodes: ["INVALID_DECODE_INPUT", "GRAY_LENGTH_MISMATCH", "INVALID_OPTICAL_INPUT", "INVALID_BLUR_INPUT"],
+    kinds: ["error"],
+    paths: ["vision", "rest", "api"],
+    whereDefault: "/grayBase64",
+    hint: "Provide width*height matching Uint8Array luminance bytes within 1..4,000,000 pixels.",
+    summary: "Vision decode or optical calculator received malformed image buffer dimensions or parameters.",
+  },
+  {
+    code: "vision.no_read_or_timeout",
+    legacyCodes: ["NO_READ", "TIER3_TIMEOUT", "OFFLINE_READER_ERROR", "STRESS_NO_READ_LIMIT", "RENDER_SUPERSEDED"],
+    kinds: ["error", "unavailable"],
+    paths: ["vision", "approval", "rest", "api"],
+    whereDefault: "/budgetMs",
+    hint: "Increase budgetMs, ensure the offline WASM reader is initialized, or improve contrast/dot pitch.",
+    summary: "No valid barcode was decoded within the dispatch budget, or the offline reader was unavailable.",
+  },
+];
+
+const ERROR_CODE_CATALOGUE = Object.freeze(
+  _diagRawCatalogue
+    .slice()
+    .sort((a, b) => a.code.localeCompare(b.code))
+    .map((entry) => Object.freeze({
+      ...entry,
+      legacyCodes: Object.freeze(entry.legacyCodes.slice()),
+      kinds: Object.freeze(entry.kinds.slice()),
+      paths: Object.freeze(entry.paths.slice()),
+    })),
+);
+
+const _diagByCanonical = new Map();
+const _diagByLegacy = new Map();
+for (const _entry of ERROR_CODE_CATALOGUE) {
+  _diagByCanonical.set(_entry.code, _entry);
+  for (const _legacy of _entry.legacyCodes) {
+    _diagByLegacy.set(_legacy, _entry);
+  }
+}
+
+/**
+ * Look up a catalogue entry by canonical `area.problem` code or legacy uppercase code
+ * (including `PREFIX:detail` forms such as `GS1_CHECK_DIGIT_ERROR:01` or `INVALID_OPTION:copies`).
+ */
+function lookupErrorCode(codeOrMessage) {
+  if (typeof codeOrMessage !== "string" || !codeOrMessage.trim()) return null;
+  const trimmed = codeOrMessage.trim();
+  if (_diagByCanonical.has(trimmed)) return _diagByCanonical.get(trimmed);
+  if (_diagByLegacy.has(trimmed)) return _diagByLegacy.get(trimmed);
+  const head = trimmed.split(":", 1)[0];
+  if (_diagByCanonical.has(head)) return _diagByCanonical.get(head);
+  if (_diagByLegacy.has(head)) return _diagByLegacy.get(head);
+  return null;
+}
+
+class BqaError extends Error {
+  constructor(code, messageOrOptions = {}, maybeOptions = {}) {
+    const opts = typeof messageOrOptions === "string"
+      ? { ...(maybeOptions || {}), message: messageOrOptions }
+      : (messageOrOptions || {});
+    const { message = null, where = null, hint = null, details = null, status = null, legacyError = null } = opts;
+    const entry = lookupErrorCode(code);
+    const canonical = entry ? entry.code : (typeof code === "string" && code ? code : "input.invalid_option");
+    const msg = message || legacyError || (entry ? entry.legacyCodes[0] : canonical);
+    super(msg);
+    this.name = "BqaError";
+    this.code = canonical;
+    this.where = where ?? entry?.whereDefault ?? null;
+    this.hint = hint ?? entry?.hint ?? null;
+    this.details = details ?? null;
+    if (status !== null && status !== undefined) this.status = status;
+  }
+}
+
+function createBqaError(code, messageOrOptions = {}, maybeOptions = {}) {
+  return new BqaError(code, messageOrOptions, maybeOptions);
+}
+
+function _diagSanitizeDetails(value, depth = 0) {
+  if (depth > 64) return { valid: false };
+  if (value === null || typeof value === "boolean" || typeof value === "string") return { valid: true };
+  if (typeof value === "number") return { valid: Number.isFinite(value) };
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!_diagSanitizeDetails(item, depth + 1).valid) return { valid: false };
+    }
+    return { valid: true };
+  }
+  if (typeof value === "object") {
+    for (const v of Object.values(value)) {
+      if (!_diagSanitizeDetails(v, depth + 1).valid) return { valid: false };
+    }
+    return { valid: true };
+  }
+  return { valid: false };
+}
+
+/**
+ * Never-throwing structured error serializer matching `{ ok: false, error, code?, where?, hint?, details? }`.
+ * Drops `details` if empty, non-object, contains NaN/Infinity, or exceeds 64 nesting levels.
+ */
+function formatErrorPayload(err, { fallbackError = "INTERNAL_ERROR" } = {}) {
+  let msg = fallbackError;
+  try {
+    if (typeof err === "string" && err) msg = err;
+    else if (err && typeof err.message === "string" && err.message) msg = err.message;
+    else if (err && err.name) msg = String(err.name);
+  } catch {
+    msg = fallbackError;
+  }
+
+  let rawCode = null;
+  let rawWhere = null;
+  let rawHint = null;
+  let rawDetails = null;
+  try {
+    if (err && typeof err.code === "string" && err.code) rawCode = err.code;
+    if (err && typeof err.where === "string" && err.where) rawWhere = err.where;
+    if (err && typeof err.hint === "string" && err.hint) rawHint = err.hint;
+    if (err && err.details && typeof err.details === "object" && !Array.isArray(err.details)) {
+      rawDetails = err.details;
+    }
+  } catch {
+    // Report the failure without raising a secondary error.
+  }
+
+  const entry = lookupErrorCode(rawCode) || lookupErrorCode(msg);
+  const out = { ok: false, error: msg };
+  const code = rawCode || entry?.code || null;
+  const where = rawWhere || entry?.whereDefault || null;
+  const hint = rawHint || entry?.hint || null;
+
+  if (code) out.code = code;
+  if (where) out.where = where;
+  if (hint) out.hint = hint;
+  if (rawDetails && Object.keys(rawDetails).length > 0 && _diagSanitizeDetails(rawDetails, 0).valid) {
+    try {
+      JSON.stringify(rawDetails);
+      out.details = rawDetails;
+    } catch {
+      // Omit non-JSON-serializable details cleanly.
+    }
+  }
+  return out;
+}
+
+/**
+ * Create a structured finding with closed `kind` (`error|unavailable|deferred|warning|info`).
+ */
+function makeFinding({ kind, code = null, message, where = null, hint = null, details = null }) {
+  if (!_diagFindingKindSet.has(kind)) {
+    throw createBqaError("input.invalid_option", {
+      message: `INVALID_FINDING_KIND:${kind}`,
+      where: "/kind",
+      hint: `Use one of: ${FINDING_KINDS.join(", ")}.`,
+    });
+  }
+  const entry = lookupErrorCode(code) || lookupErrorCode(message);
+  const out = {
+    kind,
+    error: String(message ?? entry?.summary ?? ""),
+  };
+  const resolvedCode = code || entry?.code || null;
+  const resolvedWhere = where || entry?.whereDefault || null;
+  const resolvedHint = hint || entry?.hint || null;
+  if (resolvedCode) out.code = resolvedCode;
+  if (resolvedWhere) out.where = resolvedWhere;
+  if (resolvedHint) out.hint = resolvedHint;
+  if (details && typeof details === "object" && !Array.isArray(details) && Object.keys(details).length > 0 && _diagSanitizeDetails(details, 0).valid) {
+    out.details = details;
+  }
+  return out;
+}
+
+/**
+ * Partition findings by kind. Enforces the non-refusal invariant:
+ * `ok` is false whenever `errors` is non-empty (or when `strict` is true and `unavailable` is non-empty).
+ * `info` findings never leak into `warnings`.
+ */
+function partitionFindings(findings = [], { strict = false } = {}) {
+  const buckets = { errors: [], unavailable: [], deferred: [], warnings: [], info: [] };
+  for (const f of findings) {
+    if (!f || !_diagFindingKindSet.has(f.kind)) continue;
+    if (f.kind === "error") buckets.errors.push(f);
+    else if (f.kind === "unavailable") buckets.unavailable.push(f);
+    else if (f.kind === "deferred") buckets.deferred.push(f);
+    else if (f.kind === "warning") buckets.warnings.push(f);
+    else if (f.kind === "info") buckets.info.push(f);
+  }
+  const ok = buckets.errors.length === 0 && (!strict || buckets.unavailable.length === 0);
+  return { ok, ...buckets };
+}
+
+function _diagEscapePointerSegment(seg) {
+  return String(seg).replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+/**
+ * Strict RFC 8259 JSON parser that rejects duplicate object keys at every depth
+ * (`json.duplicate_key` with RFC 6901 JSON Pointer in `where`) and enforces `maxDepth`.
+ */
+function parseStrictJson(rawText, { maxDepth = 64, requireObject = false } = {}) {
+  if (typeof rawText !== "string") {
+    throw createBqaError("json.parse_error", { message: "INVALID_JSON", status: 400 });
+  }
+  const src = rawText;
+  const len = src.length;
+  let pos = 0;
+
+  const skipWs = () => {
+    while (pos < len) {
+      const c = src.charCodeAt(pos);
+      if (c === 32 || c === 9 || c === 10 || c === 13) pos++;
+      else break;
+    }
+  };
+
+  const failParse = (ptr, detail) => {
+    throw createBqaError("json.parse_error", {
+      message: "INVALID_JSON",
+      where: ptr || "/",
+      details: { offset: pos, reason: detail },
+      status: 400,
+    });
+  };
+
+  const parseString = (ptr) => {
+    if (src.charCodeAt(pos) !== 34) failParse(ptr, "expected_quote");
+    const start = pos;
+    pos++;
+    while (pos < len) {
+      const c = src.charCodeAt(pos);
+      if (c === 34) {
+        pos++;
+        try {
+          return JSON.parse(src.slice(start, pos));
+        } catch {
+          failParse(ptr, "malformed_string");
+        }
+      }
+      if (c === 92) {
+        pos += 2;
+        if (pos > len) failParse(ptr, "unterminated_escape");
+        continue;
+      }
+      if (c < 0x20) failParse(ptr, "unescaped_control_char");
+      pos++;
+    }
+    failParse(ptr, "unterminated_string");
+  };
+
+  const parsePrimitive = (ptr) => {
+    const start = pos;
+    const ch = src[pos];
+    if (ch === "t" && src.startsWith("true", pos)) { pos += 4; return true; }
+    if (ch === "f" && src.startsWith("false", pos)) { pos += 5; return false; }
+    if (ch === "n" && src.startsWith("null", pos)) { pos += 4; return null; }
+    // Number token
+    while (pos < len) {
+      const c = src.charCodeAt(pos);
+      if ((c >= 48 && c <= 57) || c === 45 || c === 43 || c === 46 || c === 101 || c === 69) pos++;
+      else break;
+    }
+    if (pos === start) failParse(ptr, "unexpected_token");
+    const rawNum = src.slice(start, pos);
+    if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(rawNum)) {
+      failParse(ptr, "invalid_number");
+    }
+    const num = Number(rawNum);
+    if (!Number.isFinite(num)) failParse(ptr, "non_finite_number");
+    return num;
+  };
+
+  const parseValue = (ptr, depth) => {
+    skipWs();
+    if (pos >= len) failParse(ptr, "unexpected_eof");
+    const ch = src[pos];
+    if (ch === "{") {
+      if (depth + 1 > maxDepth) {
+        throw createBqaError("json.depth_exceeded", {
+          message: "JSON_DEPTH_EXCEEDED",
+          where: ptr || "/",
+          details: { maxDepth },
+          status: 400,
+        });
+      }
+      pos++;
+      skipWs();
+      const obj = {};
+      const seen = new Set();
+      if (pos < len && src[pos] === "}") {
+        pos++;
+        return obj;
+      }
+      while (true) {
+        skipWs();
+        if (pos >= len || src[pos] !== '"') failParse(ptr, "expected_object_key");
+        const key = parseString(ptr);
+        const childPtr = `${ptr}/${_diagEscapePointerSegment(key)}`;
+        if (seen.has(key)) {
+          throw createBqaError("json.duplicate_key", {
+            message: "DUPLICATE_JSON_KEY",
+            where: childPtr,
+            details: { key },
+            status: 400,
+          });
+        }
+        seen.add(key);
+        skipWs();
+        if (pos >= len || src[pos] !== ":") failParse(childPtr, "expected_colon");
+        pos++;
+        const val = parseValue(childPtr, depth + 1);
+        if (key === "__proto__") {
+          Object.defineProperty(obj, key, { value: val, enumerable: true, configurable: true, writable: true });
+        } else {
+          obj[key] = val;
+        }
+        skipWs();
+        if (pos >= len) failParse(ptr, "unterminated_object");
+        if (src[pos] === "}") { pos++; return obj; }
+        if (src[pos] !== ",") failParse(ptr, "expected_comma_or_brace");
+        pos++;
+      }
+    }
+    if (ch === "[") {
+      if (depth + 1 > maxDepth) {
+        throw createBqaError("json.depth_exceeded", {
+          message: "JSON_DEPTH_EXCEEDED",
+          where: ptr || "/",
+          details: { maxDepth },
+          status: 400,
+        });
+      }
+      pos++;
+      skipWs();
+      const arr = [];
+      if (pos < len && src[pos] === "]") {
+        pos++;
+        return arr;
+      }
+      let idx = 0;
+      while (true) {
+        const childPtr = `${ptr}/${idx}`;
+        arr.push(parseValue(childPtr, depth + 1));
+        idx++;
+        skipWs();
+        if (pos >= len) failParse(ptr, "unterminated_array");
+        if (src[pos] === "]") { pos++; return arr; }
+        if (src[pos] !== ",") failParse(ptr, "expected_comma_or_bracket");
+        pos++;
+      }
+    }
+    if (ch === '"') return parseString(ptr);
+    return parsePrimitive(ptr);
+  };
+
+  const value = parseValue("", 0);
+  skipWs();
+  if (pos !== len) failParse("/", "trailing_tokens");
+  if (requireObject && (value === null || typeof value !== "object" || Array.isArray(value))) {
+    throw createBqaError("json.parse_error", {
+      message: "INVALID_JSON_OBJECT",
+      where: "/",
+      hint: "Top-level JSON value must be a JSON object ({...}).",
+      status: 400,
+    });
+  }
+  return value;
+}
+
+/**
+ * Validate a deterministic fault-injection hook specification (fail-closed on unknown names).
+ */
+function validateFaultSpec(spec) {
+  if (spec === null || spec === undefined || spec === "") return null;
+  if (typeof spec !== "string") {
+    throw createBqaError("fault.unknown_hook", {
+      message: `UNKNOWN_FAULT_HOOK:${String(spec)}`,
+      where: "/faultHook",
+      details: { allowed: Object.keys(FAULT_HOOKS) },
+    });
+  }
+  const trimmed = spec.trim();
+  if (!trimmed) return null;
+  if (!_diagFaultHookSet.has(trimmed)) {
+    throw createBqaError("fault.unknown_hook", {
+      message: `UNKNOWN_FAULT_HOOK:${trimmed}`,
+      where: "/faultHook",
+      details: { received: trimmed, allowed: Object.keys(FAULT_HOOKS) },
+    });
+  }
+  return trimmed;
+}
+
+/**
+ * Read active fault hook from explicit option override or `process.env.BQA_TEST_FAULT`.
+ * Never silently ignores an unknown hook value.
+ */
+function readActiveFault(override = null) {
+  if (override !== null && override !== undefined) {
+    return validateFaultSpec(override);
+  }
+  const envVal = typeof globalThis.process !== "undefined" && globalThis.process?.env
+    ? globalThis.process.env.BQA_TEST_FAULT
+    : undefined;
+  return validateFaultSpec(envVal);
+}
+
+function faultWarningMessage(hookName) {
+  return `test hook BQA_TEST_FAULT='${hookName}' is active`;
+}
+
+/**
+ * Deterministically render `docs/reference/error-codes.md` from `ERROR_CODE_CATALOGUE`.
+ */
+function renderErrorCodesMarkdown() {
+  const esc = (s) => String(s).replace(/\|/g, "\\|").replace(/\n/g, " ");
+  const lines = [
+    "# Error codes",
+    "",
+    "<!-- Generated by scripts/gen-error-codes.mjs from lib/core/diagnostics.mjs; do not edit by hand. -->",
+    "",
+    "Every structured error or finding across the BarcodeQA CLI, loopback REST service, and isomorphic core maps to a stable canonical code of the form `area.problem`, paired with a legacy uppercase `error` string, an RFC 6901 JSON Pointer (`where`), and an actionable `hint`.",
+    "",
+    "A finding carries one of five closed kinds:",
+    "",
+    "| kind | meaning |",
+    "| --- | --- |",
+    "| `error` | The input or contract is invalid and is refused. Never coexists with `ok: true`. |",
+    "| `unavailable` | The request is valid, but a required runtime capability (such as the offline WASM reader) is unavailable. |",
+    "| `deferred` | A check requires an external step (such as physical calibrated ISO verification on printed stock). |",
+    "| `warning` | Valid execution with an operational or test-hook disclosure (e.g., active `BQA_TEST_FAULT`). |",
+    "| `info` | Method provenance (e.g., which vision fallback tier rescued a decode); reported in `findings`, never in `warnings`. |",
+    "",
+    `Total catalogued codes: **${ERROR_CODE_CATALOGUE.length}**.`,
+    "",
+  ];
+
+  const areas = [...new Set(ERROR_CODE_CATALOGUE.map((e) => e.code.split(".")[0]))]
+    .sort((a, b) => (ERROR_CODE_AREAS[a] || a).toLowerCase().localeCompare((ERROR_CODE_AREAS[b] || b).toLowerCase()));
+
+  for (const area of areas) {
+    lines.push(`## ${ERROR_CODE_AREAS[area] || area} (\`${area}\`)`);
+    lines.push("");
+    lines.push("| code | kind | paths | legacy error(s) | summary |");
+    lines.push("| --- | --- | --- | --- | --- |");
+    for (const e of ERROR_CODE_CATALOGUE) {
+      if (e.code.split(".")[0] !== area) continue;
+      const legacy = e.legacyCodes.map((c) => `\`${c}\``).join(", ");
+      lines.push(`| \`${e.code}\` | ${e.kinds.join(", ")} | ${e.paths.join(", ")} | ${legacy} | ${esc(e.summary)} |`);
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n");
 }
 
 // === lib/core/gs1.mjs ===
@@ -6007,43 +6784,118 @@ async function runVisionCascadeCore({
   phases = [0, 0.25, 0.5, 0.75],
   binarizationVote = false,
   binarizeOptions = null,
+  recordAttempts = false,
+  faultHook = null,
 } = {}) {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
   const elapsed = () => (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
 
+  // Fail closed on any unrecognized fault hook before touching image buffers.
+  const activeFault = readActiveFault(faultHook);
+  const attempts = [];
+  const findings = [];
+  const warnings = [];
+  if (activeFault) {
+    const warnMsg = faultWarningMessage(activeFault);
+    warnings.push(warnMsg);
+    findings.push(makeFinding({
+      kind: "warning",
+      code: "fault.hook_active",
+      message: warnMsg,
+      where: "/faultHook",
+      hint: "Unset BQA_TEST_FAULT outside deterministic fault-injection tests.",
+      details: { hook: activeFault },
+    }));
+  }
+
+  const pushAttempt = (stage, status, code = null, extra = null) => {
+    if (!recordAttempts && !activeFault) return;
+    attempts.push({
+      stage,
+      status,
+      code: code ?? null,
+      elapsedMs: Number(elapsed().toFixed(2)),
+      ...(extra || {}),
+    });
+  };
+
+  const decorate = (res, stageName = null) => {
+    const out = { ...res };
+    if (recordAttempts) {
+      out.cascadeStage = stageName ?? (out.ok ? `tier${out.tier ?? 0}` : "none");
+      out.cascadeAttempts = attempts.slice();
+      if (out.ok && stageName && !stageName.startsWith("tier1")) {
+        findings.push(makeFinding({
+          kind: "info",
+          code: "vision.cascade_fallback_used",
+          message: `Fallback stage ${stageName} rescued decoding after ${Math.max(0, attempts.length - 1)} prior stage(s).`,
+          where: "/cascadeStage",
+          details: { stage: stageName, priorAttempts: Math.max(0, attempts.length - 1) },
+        }));
+      }
+      out.findings = findings.slice();
+    }
+    if (activeFault) {
+      out.testHookActive = true;
+      out.testHook = activeFault;
+      out.warnings = warnings.slice();
+      if (!recordAttempts && findings.length > 0) out.findings = findings.slice();
+    }
+    return out;
+  };
+
   if (gray && (!(gray instanceof Uint8Array || gray instanceof Uint8ClampedArray) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 ||
       height < 1 || width * height > 4_000_000 || gray.length !== width * height)) {
-    return {ok:false, code:"INVALID_DECODE_INPUT", tier:0};
+    pushAttempt("input_validation", "rejected", "INVALID_DECODE_INPUT");
+    return decorate({ ok: false, code: "INVALID_DECODE_INPUT", tier: 0 }, "input_validation");
   }
+  if (activeFault === "ambiguous_multi_barcode") {
+    pushAttempt("fault_injection", "fault_injected", "AMBIGUOUS_MULTI_BARCODE", { hook: activeFault });
+    return decorate({ ok: false, ambiguous: true, code: "AMBIGUOUS_MULTI_BARCODE", tier: 0, elapsedMs: Number(elapsed().toFixed(2)) }, "fault_injection");
+  }
+
   const allowed = hit => hit && (hit.ambiguous || formatAllowed(hit.kind, formats));
   const whole = readerFrame ?? (gray ? {gray, width, height} : null);
   // An early Code 128 or native hit says nothing about a second, different
   // symbology in the same frame. Check the original capture, without repair
   // or a format filter, before letting that hit enter the consensus gate.
-  async function finishCandidate(candidate) {
-    const finish = hit => ({...hit, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))});
+  async function finishCandidate(candidate, stageName) {
+    const finish = (hit, finalStage = stageName) => decorate({ ...hit, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, finalStage);
     if (!candidate.ok || !whole || !useOfflineReader) return finish(candidate);
+    if (activeFault === "wasm_unavailable" || activeFault === "decode_error") {
+      pushAttempt("tier3_cross_check", "fault_injected", "OFFLINE_READER_ERROR", { hook: activeFault });
+      return finish({ ok: false, code: "OFFLINE_READER_ERROR", tier: 3, detail: `FAULT_INJECTED:${activeFault}` }, "tier3_cross_check");
+    }
     let other;
     try {
       other = await decodeOfflineBarcode({...whole, invertLuminance, aimLine, code39Mod43,
         formats:null, recover:false});
     } catch (err) {
-      return finish({ok:false, code:"OFFLINE_READER_ERROR", tier:3, detail:err.message});
+      pushAttempt("tier3_cross_check", "error", "OFFLINE_READER_ERROR");
+      return finish({ok:false, code:"OFFLINE_READER_ERROR", tier:3, detail:err.message}, "tier3_cross_check");
     }
     if (!other) return finish(candidate);
-    if (!other.ok) return finish({...other,tier:3});
+    if (!other.ok) {
+      pushAttempt("tier3_cross_check", other.ambiguous ? "ambiguous" : "rejected", other.code ?? "CROSS_CHECK_REJECTED");
+      return finish({...other,tier:3}, "tier3_cross_check");
+    }
     const sameBytes = candidate.bytes.length === other.bytes.length &&
       candidate.bytes.every((value,i) => value === other.bytes[i]);
     if (sameBytes && candidate.text === other.text) {
-      if (candidate.kind === other.kind) return finish(candidate);
+      if (candidate.kind === other.kind) {
+        pushAttempt("tier3_cross_check", "accepted", "CROSS_CHECK_AGREED");
+        return finish(candidate);
+      }
       // A browser can omit the leading GS1 identifier. Keep the stronger
       // identification only when its entire body matches the native hit.
       if (candidate.decoder === "native-barcode-detector" &&
           formatAllowed(other.kind,[candidate.kind]) && formatAllowed(other.kind,formats)) {
-        return finish({...other,tier:3});
+        pushAttempt("tier3_cross_check", "accepted", "GS1_PREFIX_UPGRADED");
+        return finish({...other,tier:3}, "tier3_cross_check");
       }
     }
-    return finish({ok:false, ambiguous:true, code:"AMBIGUOUS_MULTI_BARCODE", tier:3});
+    pushAttempt("tier3_cross_check", "ambiguous", "AMBIGUOUS_MULTI_BARCODE");
+    return finish({ok:false, ambiguous:true, code:"AMBIGUOUS_MULTI_BARCODE", tier:3}, "tier3_cross_check");
   }
   // Compute blur metrics early for telemetry and Tier-3 Blur Gate
   const blurMetrics = gray ? computeBlurMetrics(gray, width, height) : null;
@@ -6052,7 +6904,11 @@ async function runVisionCascadeCore({
   if (nativeDetections && nativeFrame) {
     const nat = selectSingleAimLineBarcode(nativeDetections, nativeFrame);
     const hit = nat?.ambiguous ? nat : nat && normalizeReaderHit(nat, {formats, code39Mod43});
-    if (hit) return finishCandidate(hit);
+    if (hit) {
+      pushAttempt("tier1a_native", hit.ambiguous ? "ambiguous" : "accepted", hit.code ?? "OK");
+      return finishCandidate(hit, "tier1a_native");
+    }
+    pushAttempt("tier1a_native", "no_read", "NO_MATCH");
   }
 
   // Tier 1b: Fast horizontal multi-row subpixel T-distance consensus
@@ -6063,8 +6919,10 @@ async function runVisionCascadeCore({
       localNormalizeFallback: false,
     });
     if (allowed(t1)) {
-      return finishCandidate(t1);
+      pushAttempt("tier1b_1d_consensus", t1.ambiguous ? "ambiguous" : "accepted", t1.code ?? "OK");
+      return finishCandidate(t1, "tier1b_1d_consensus");
     }
+    pushAttempt("tier1b_1d_consensus", "no_read", t1?.code ?? "NO_READ");
 
     // Tier 2: Local-contrast rescue + 15-line angular fan (-14..+14 deg)
     if (elapsed() < budgetMs) {
@@ -6075,8 +6933,12 @@ async function runVisionCascadeCore({
         rowFractions: [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.15, 0.85],
       });
       if (allowed(t2Norm)) {
-        return finishCandidate({...t2Norm, tier:2, decoder:"bqa-local-contrast-tier2"});
+        pushAttempt("tier2_local_contrast", t2Norm.ambiguous ? "ambiguous" : "accepted", t2Norm.code ?? "OK");
+        return finishCandidate({...t2Norm, tier:2, decoder:"bqa-local-contrast-tier2"}, "tier2_local_contrast");
       }
+      pushAttempt("tier2_local_contrast", "no_read", t2Norm?.code ?? "NO_READ");
+    } else {
+      pushAttempt("tier2_local_contrast", "skipped_budget", "BUDGET_EXHAUSTED");
     }
     if (elapsed() < budgetMs) {
       const t2Fan = decode1DAngularFan(gray, width, height, {
@@ -6084,8 +6946,12 @@ async function runVisionCascadeCore({
         minAgreement,
       });
       if (allowed(t2Fan)) {
-        return finishCandidate(t2Fan);
+        pushAttempt("tier2_angular_fan", t2Fan.ambiguous ? "ambiguous" : "accepted", t2Fan.code ?? "OK");
+        return finishCandidate(t2Fan, "tier2_angular_fan");
       }
+      pushAttempt("tier2_angular_fan", "no_read", t2Fan?.code ?? "NO_READ");
+    } else {
+      pushAttempt("tier2_angular_fan", "skipped_budget", "BUDGET_EXHAUSTED");
     }
   }
 
@@ -6106,30 +6972,58 @@ async function runVisionCascadeCore({
       },
     });
     if (swept) {
-      if (swept.ambiguous) return finishCandidate(swept);
-      if (allowed(swept)) return finishCandidate(swept);
+      if (swept.ambiguous) {
+        pushAttempt("tier2_phase_sweep", "ambiguous", swept.code ?? "AMBIGUOUS_PHASE_RESULT");
+        return finishCandidate(swept, "tier2_phase_sweep");
+      }
+      if (allowed(swept)) {
+        pushAttempt("tier2_phase_sweep", "accepted", "OK");
+        return finishCandidate(swept, "tier2_phase_sweep");
+      }
     }
+    pushAttempt("tier2_phase_sweep", "no_read", "NO_READ");
   }
 
   // A compact linear scan strip omits the top/bottom of a matrix code.
   // Use the full captured ROI for WASM. Never read a second video frame.
   if (tier3Decoder == null && useOfflineReader && whole) {
-    if (elapsed() >= budgetMs) return {ok:false, code:"TIER3_TIMEOUT", tier:3, blurMetrics, elapsedMs:elapsed()};
-    try {
-      // Initial WASM compilation is a one-off startup cost. Call
-      // prepareOfflineReader() while opening a camera to avoid a cold frame.
-      await prepareOfflineReader();
-      const hit = await decodeOfflineBarcode({...whole, formats, code39Mod43, invertLuminance,
-        aimLine, recover, remainingMs:()=>budgetMs-elapsed()});
-      if (hit) return {ambiguous:false, ...hit, tier:3, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))};
-    } catch (err) {
-      return {ok:false, ambiguous:false, tier:3, code:"OFFLINE_READER_ERROR",
-        detail:err.message, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))};
+    if (activeFault === "binarization_conflict" && binarizationVote) {
+      pushAttempt("tier3_offline_wasm", "skipped_fault", "DEFERRED_TO_TIER2_5", { hook: activeFault });
+    } else if (activeFault === "tier3_timeout") {
+      pushAttempt("tier3_offline_wasm", "fault_injected", "TIER3_TIMEOUT", { hook: activeFault });
+      return decorate({ ok: false, code: "TIER3_TIMEOUT", tier: 3, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, "tier3_offline_wasm");
+    } else if (activeFault === "wasm_unavailable" || activeFault === "decode_error") {
+      pushAttempt("tier3_offline_wasm", "fault_injected", "OFFLINE_READER_ERROR", { hook: activeFault });
+      return decorate({ ok: false, ambiguous: false, tier: 3, code: "OFFLINE_READER_ERROR", detail: `FAULT_INJECTED:${activeFault}`, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, "tier3_offline_wasm");
+    } else if (elapsed() >= budgetMs) {
+      pushAttempt("tier3_offline_wasm", "skipped_budget", "TIER3_TIMEOUT");
+      return decorate({ok:false, code:"TIER3_TIMEOUT", tier:3, blurMetrics, elapsedMs:elapsed()}, "tier3_offline_wasm");
+    } else {
+      try {
+        // Initial WASM compilation is a one-off startup cost. Call
+        // prepareOfflineReader() while opening a camera to avoid a cold frame.
+        await prepareOfflineReader();
+        const hit = await decodeOfflineBarcode({...whole, formats, code39Mod43, invertLuminance,
+          aimLine, recover, remainingMs:()=>budgetMs-elapsed()});
+        if (hit) {
+          pushAttempt("tier3_offline_wasm", hit.ok ? "accepted" : (hit.ambiguous ? "ambiguous" : "rejected"), hit.code ?? "OK", { recoveryUsed: Boolean(hit.recovered) });
+          return decorate({ambiguous:false, ...hit, tier:3, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))}, "tier3_offline_wasm");
+        }
+        pushAttempt("tier3_offline_wasm", "no_read", "NO_READ");
+      } catch (err) {
+        pushAttempt("tier3_offline_wasm", "error", "OFFLINE_READER_ERROR");
+        return decorate({ok:false, ambiguous:false, tier:3, code:"OFFLINE_READER_ERROR",
+          detail:err.message, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))}, "tier3_offline_wasm");
+      }
     }
   }
 
   // Opt-in Tier 2.5: multi-stage binarization vote after Tier 3 produced no read.
   if (binarizationVote && gray && useOfflineReader && elapsed() < budgetMs) {
+    if (activeFault === "binarization_conflict") {
+      pushAttempt("tier2_5_binarization_vote", "fault_injected", "CONFLICTING_BINARIZATION_RESULTS", { hook: activeFault });
+      return decorate({ ok: false, ambiguous: false, code: "CONFLICTING_BINARIZATION_RESULTS", tier: 2.5, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, "tier2_5_binarization_vote");
+    }
     try {
       await prepareOfflineReader();
       const voted = await runBinarizationVote({
@@ -6137,12 +7031,20 @@ async function runVisionCascadeCore({
         binarizeOptions, remainingMs: () => budgetMs - elapsed(),
       });
       if (voted) {
-        if (!voted.ok) return { ...voted, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
-        if (formatAllowed(voted.kind, formats)) return finishCandidate({ ...voted, blurMetrics });
+        if (!voted.ok) {
+          pushAttempt("tier2_5_binarization_vote", voted.ambiguous ? "ambiguous" : "rejected", voted.code ?? "CONFLICTING_BINARIZATION_RESULTS");
+          return decorate({ ...voted, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, "tier2_5_binarization_vote");
+        }
+        if (formatAllowed(voted.kind, formats)) {
+          pushAttempt("tier2_5_binarization_vote", "accepted", "OK");
+          return finishCandidate({ ...voted, blurMetrics }, "tier2_5_binarization_vote");
+        }
       }
+      pushAttempt("tier2_5_binarization_vote", "no_read", "NO_READ");
     } catch (err) {
-      return { ok: false, ambiguous: false, tier: 2.5, code: "OFFLINE_READER_ERROR",
-        detail: err.message, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+      pushAttempt("tier2_5_binarization_vote", "error", "OFFLINE_READER_ERROR");
+      return decorate({ ok: false, ambiguous: false, tier: 2.5, code: "OFFLINE_READER_ERROR",
+        detail: err.message, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, "tier2_5_binarization_vote");
     }
   }
   // A custom decoder owns tier 3. Ignore results arriving after the deadline.
@@ -6159,28 +7061,39 @@ async function runVisionCascadeCore({
     ]);
     if (timerId) clearTimeout(timerId);
     if (res?.error) {
-      return { ok: false, ambiguous: false, code: `TIER3_ERROR:${res.error}`, tier: 3, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+      pushAttempt("tier3_custom", "error", `TIER3_ERROR:${res.error}`);
+      return decorate({ ok: false, ambiguous: false, code: `TIER3_ERROR:${res.error}`, tier: 3, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, "tier3_custom");
     }
-    if (res?.ambiguous) return {ok:false, ambiguous:true, code:"AMBIGUOUS_MULTI_BARCODE",tier:3, blurMetrics,elapsedMs:elapsed()};
+    if (res?.ambiguous) {
+      pushAttempt("tier3_custom", "ambiguous", "AMBIGUOUS_MULTI_BARCODE");
+      return decorate({ok:false, ambiguous:true, code:"AMBIGUOUS_MULTI_BARCODE",tier:3, blurMetrics,elapsedMs:elapsed()}, "tier3_custom");
+    }
     if (res && !res.timedOut && res.ok !== false && typeof res.text === "string" && res.text) {
       const bytes = new TextEncoder().encode(res.text);
       if ((res.bytes != null && (res.bytes.length !== bytes.length ||
           !bytes.every((b,i) => b === res.bytes[i]))) ||
           new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes) !== res.text) {
-        return {ok:false, code:"DECODE_BYTES_MISMATCH", tier:3, blurMetrics, elapsedMs:elapsed()};
+        pushAttempt("tier3_custom", "rejected", "DECODE_BYTES_MISMATCH");
+        return decorate({ok:false, code:"DECODE_BYTES_MISMATCH", tier:3, blurMetrics, elapsedMs:elapsed()}, "tier3_custom");
       }
       const hit = normalizeReaderHit({ok:true, ambiguous:false, kind:res.kind ?? "UNKNOWN",
         text:res.text, bytes, symbologyIdentifier:res.symbologyIdentifier,
         decoder:res.decoder ?? "tier3-custom"}, {formats, code39Mod43});
-      if (!hit) return {ok:false, code:"FORMAT_NOT_ALLOWED", tier:3, blurMetrics, elapsedMs:elapsed()};
-      return {...hit, tier:3, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))};
+      if (!hit) {
+        pushAttempt("tier3_custom", "rejected", "FORMAT_NOT_ALLOWED");
+        return decorate({ok:false, code:"FORMAT_NOT_ALLOWED", tier:3, blurMetrics, elapsedMs:elapsed()}, "tier3_custom");
+      }
+      pushAttempt("tier3_custom", "accepted", "OK");
+      return decorate({...hit, tier:3, blurMetrics, elapsedMs:Number(elapsed().toFixed(2))}, "tier3_custom");
     }
     if (res?.timedOut) {
-      return { ok: false, ambiguous: false, code: "TIER3_TIMEOUT", tier: 3, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+      pushAttempt("tier3_custom", "error", "TIER3_TIMEOUT");
+      return decorate({ ok: false, ambiguous: false, code: "TIER3_TIMEOUT", tier: 3, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, "tier3_custom");
     }
+    pushAttempt("tier3_custom", "no_read", "NO_READ");
   }
 
-  return { ok: false, ambiguous: false, code: "NO_READ", tier: 0, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) };
+  return decorate({ ok: false, ambiguous: false, code: "NO_READ", tier: 0, blurMetrics, elapsedMs: Number(elapsed().toFixed(2)) }, "none");
 }
 
 /**
@@ -6204,8 +7117,14 @@ async function runVisionCascade(options = {}) {
   if (result?.ok && result.bytes instanceof Uint8Array) {
     const digest = sha256Sync(result.bytes);
     if (set.has(digest)) {
+      if (Array.isArray(result.cascadeAttempts)) {
+        result.cascadeAttempts.push({ stage: "closed_set_gate", status: "accepted", code: "CLOSED_SET_MATCH", elapsedMs: result.elapsedMs ?? 0 });
+      }
       return { ...result, closedSet: { enforced: true, matched: true, evaluated: true, limitation: CLOSED_SET_LIMITATION } };
     }
+    const attempts = Array.isArray(result.cascadeAttempts)
+      ? [...result.cascadeAttempts, { stage: "closed_set_gate", status: "rejected", code: "NOT_IN_CLOSED_SET", elapsedMs: result.elapsedMs ?? 0 }]
+      : undefined;
     return {
       ok: false,
       ambiguous: false,
@@ -6216,6 +7135,9 @@ async function runVisionCascade(options = {}) {
       closedSet: { enforced: true, matched: false, evaluated: true, limitation: CLOSED_SET_LIMITATION },
       blurMetrics: result.blurMetrics ?? null,
       elapsedMs: result.elapsedMs ?? null,
+      ...(attempts ? { cascadeStage: "closed_set_gate", cascadeAttempts: attempts } : {}),
+      ...(result.findings ? { findings: result.findings } : {}),
+      ...(result.warnings ? { warnings: result.warnings, testHookActive: result.testHookActive } : {}),
     };
   }
   return { ...result, closedSet: { enforced: true, matched: false, evaluated: false, limitation: CLOSED_SET_LIMITATION } };
@@ -8367,6 +9289,764 @@ function checkReaderFreshness({
   };
 }
 
+// === lib/core/design-tools.mjs ===
+/**
+ * Agent- and operator-facing configuration inspection, JSON Schema emission,
+ * and atomic RFC 6902 JSON Patch engine (v0.4.0, isomorphic pure JS, zero node:* imports).
+ *
+ * Conceptually informed by bsafdi/axionMultiPhysics (BSD-3-Clause) `explain`
+ * ([written]/[default] provenance), `schema` (machine-readable contract), and
+ * atomic `patch` CLI workflows. Clean-room JavaScript implementation.
+ */
+
+const SUPPORTED_SYMBOLOGIES = Object.freeze([
+  "CODE128",
+  "GS1_128",
+  "CODE39",
+  "ITF14",
+  "EAN13",
+  "QR",
+  "DATAMATRIX",
+  "GS1_DATAMATRIX",
+]);
+
+const EXPERIMENTAL_CAPABILITIES = Object.freeze({
+  artwork: Object.freeze({
+    status: "experimental",
+    scope: "Opt-in 660nm pre-print contrast/geometry heuristic (not ISO/IEC 15426-1/-2 verifier certification).",
+  }),
+  breakdown: Object.freeze({
+    status: "experimental",
+    scope: "Opt-in 90% synthetic read-rate breakdown sweep (synthetic model only; not physical print calibration).",
+  }),
+  contracts: Object.freeze({
+    status: "experimental",
+    scope: "Opt-in offline freshness gate, multi-generation ladder, and telemetry aggregation contract.",
+  }),
+  benchQuick: Object.freeze({
+    status: "smoke-only",
+    scope: "Reduced-sample `--quick` benchmark runs always stamp status SMOKE and never PASS.",
+  }),
+});
+
+const _dtLinearSet = new Set(["CODE128", "GS1_128", "CODE39", "ITF14", "EAN13"]);
+const _dtForbiddenPointerTokens = new Set(["__proto__", "constructor", "prototype"]);
+
+function _dtHasWritten(obj, key) {
+  return obj != null && Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined && obj[key] !== null;
+}
+
+function _dtEntry(value, written) {
+  return { value, source: written ? "written" : "default" };
+}
+
+function _dtDeepClone(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(_dtDeepClone);
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (_dtForbiddenPointerTokens.has(key)) continue;
+    out[key] = _dtDeepClone(value[key]);
+  }
+  return out;
+}
+
+function _dtDeepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!_dtDeepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (typeof a === "object") {
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    for (const k of ka) {
+      if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+      if (!_dtDeepEqual(a[k], b[k])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function _dtSortKeysDeep(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(_dtSortKeysDeep);
+  const out = {};
+  for (const k of Object.keys(value).sort()) {
+    out[k] = _dtSortKeysDeep(value[k]);
+  }
+  return out;
+}
+
+/**
+ * Deterministic sorted-key JSON stringifier for canonical patch & baseline output.
+ */
+function canonicalJsonStringify(value, indent = 2) {
+  return `${JSON.stringify(_dtSortKeysDeep(value), null, indent)}\n`;
+}
+
+/**
+ * Resolves a label approval request without encoding or emitting side effects,
+ * tagging every resolved parameter with `source: "written" | "default"` and
+ * listing exact integer dot candidates and effective physical dimensions.
+ */
+function explainLabelRequest(rawRequest = {}) {
+  if (!rawRequest || typeof rawRequest !== "object" || Array.isArray(rawRequest)) {
+    throw new BqaError("input.invalid_option", "explainLabelRequest requires a JSON object.", {
+      where: "/",
+      hint: "Pass a label request object with symbology, printerProfileId, labelSpecId, etc.",
+    });
+  }
+
+  const symWritten = _dtHasWritten(rawRequest, "symbology");
+  const symbology = symWritten ? String(rawRequest.symbology) : "CODE128";
+  if (!SUPPORTED_SYMBOLOGIES.includes(symbology)) {
+    throw new BqaError("input.invalid_option", `Unsupported symbology: ${symbology}`, {
+      where: "/symbology",
+      hint: `Choose one of: ${SUPPORTED_SYMBOLOGIES.join(", ")}.`,
+      details: { symbology, supported: SUPPORTED_SYMBOLOGIES },
+    });
+  }
+
+  const printerWritten = _dtHasWritten(rawRequest, "printerProfileId");
+  const printerProfileId = printerWritten ? String(rawRequest.printerProfileId) : "toshiba-bfv4-gs-203";
+  let printer;
+  try {
+    printer = getPrinterProfile(printerProfileId);
+  } catch {
+    throw new BqaError("profile.unknown_preset", `Unknown printer profile: ${printerProfileId}`, {
+      where: "/printerProfileId",
+      hint: `Choose one of: ${Object.keys(PRINTER_PROFILES).join(", ")}.`,
+      details: { printerProfileId },
+    });
+  }
+
+  const labelIdWritten = _dtHasWritten(rawRequest, "labelSpecId");
+  const labelSpecId = labelIdWritten ? String(rawRequest.labelSpecId) : "70x30";
+  const customLabelWritten = _dtHasWritten(rawRequest, "labelSpec");
+  let baseLabel;
+  try {
+    baseLabel = getLabelSpec(labelSpecId);
+  } catch {
+    throw new BqaError("profile.unknown_preset", `Unknown label spec: ${labelSpecId}`, {
+      where: "/labelSpecId",
+      hint: `Choose one of: ${Object.keys(LABEL_SPECS).join(", ")}.`,
+      details: { labelSpecId },
+    });
+  }
+
+  const customLabel = customLabelWritten ? rawRequest.labelSpec : null;
+  if (customLabel !== null && (typeof customLabel !== "object" || Array.isArray(customLabel))) {
+    throw new BqaError("geometry.invalid_symbol_grid", "labelSpec must be an object with widthMm, heightMm, marginMm.", {
+      where: "/labelSpec",
+    });
+  }
+  const widthWritten = customLabelWritten && _dtHasWritten(customLabel, "widthMm");
+  const heightWritten = customLabelWritten && _dtHasWritten(customLabel, "heightMm");
+  const marginWritten = customLabelWritten && _dtHasWritten(customLabel, "marginMm");
+  const effectiveLabel = {
+    widthMm: widthWritten ? Number(customLabel.widthMm) : baseLabel.widthMm,
+    heightMm: heightWritten ? Number(customLabel.heightMm) : baseLabel.heightMm,
+    marginMm: marginWritten ? Number(customLabel.marginMm) : baseLabel.marginMm,
+  };
+
+  const sstWritten = _dtHasWritten(rawRequest, "sstPresetId");
+  const sstPresetId = sstWritten ? String(rawRequest.sstPresetId) : defaultPresetFor(symbology);
+  let sst;
+  try {
+    sst = getSstPreset(sstPresetId);
+  } catch {
+    throw new BqaError("profile.unknown_preset", `Unknown SST preset: ${sstPresetId}`, {
+      where: "/sstPresetId",
+      hint: `Choose one of: ${Object.keys(SST_PRESETS).join(", ")}.`,
+      details: { sstPresetId },
+    });
+  }
+
+  const dotCandidates = validIntegerDotCandidates(printer.dotsPerMm, sst.minXmm, sst.maxXmm);
+  const targetCand = dotCandidates.find((c) => c.xMm >= (sst.targetXmm ?? sst.minXmm) - 1e-9) ?? dotCandidates[0] ?? null;
+
+  const moduleDotsWritten = _dtHasWritten(rawRequest, "moduleDots");
+  const moduleDotsValue = moduleDotsWritten
+    ? Number(rawRequest.moduleDots)
+    : (targetCand ? targetCand.moduleDots : null);
+
+  const isLinear = _dtLinearSet.has(symbology);
+  const barHeightWritten = _dtHasWritten(rawRequest, "barHeightMm");
+  const barHeightValue = isLinear
+    ? (barHeightWritten ? Number(rawRequest.barHeightMm) : Math.max(sst.minBarHmm || 12.7, 12.7))
+    : 0;
+
+  const bwrWritten = _dtHasWritten(rawRequest, "bwrDots");
+  const bwrValue = bwrWritten ? Number(rawRequest.bwrDots) : 0;
+
+  const qrEccWritten = _dtHasWritten(rawRequest, "qrEcc");
+  const qrEccValue = qrEccWritten ? String(rawRequest.qrEcc) : "M";
+
+  const mod43Written = _dtHasWritten(rawRequest, "code39Mod43");
+  const mod43Value = mod43Written ? Boolean(rawRequest.code39Mod43) : true;
+
+  const requireGs1Written = _dtHasWritten(rawRequest, "requireGs1");
+  const requireGs1Value = requireGs1Written
+    ? Boolean(rawRequest.requireGs1)
+    : (symbology === "GS1_128" || symbology === "GS1_DATAMATRIX");
+
+  const requiredAisWritten = _dtHasWritten(rawRequest, "requiredAis") && Array.isArray(rawRequest.requiredAis) && rawRequest.requiredAis.length > 0;
+  const requiredAisValue = Array.isArray(rawRequest.requiredAis) ? rawRequest.requiredAis.map(String) : [];
+
+  const payloadFormatWritten = _dtHasWritten(rawRequest, "payloadFormat");
+  const payloadFormatValue = payloadFormatWritten ? String(rawRequest.payloadFormat) : "auto";
+
+  const runDegradationsWritten = _dtHasWritten(rawRequest, "runDegradations");
+  const runDegradationsValue = runDegradationsWritten ? Boolean(rawRequest.runDegradations) : false;
+
+  const maxNoReadsWritten = _dtHasWritten(rawRequest, "maxNoReads");
+  const maxNoReadsValue = maxNoReadsWritten ? Number(rawRequest.maxNoReads) : null;
+
+  const payloadWritten = _dtHasWritten(rawRequest, "payload");
+  const payloadValue = payloadWritten ? String(rawRequest.payload) : null;
+
+  const findings = [];
+  if (!sst.symbologies.includes(symbology)) {
+    findings.push(makeFinding({
+      kind: "warning",
+      code: "profile.unknown_preset",
+      message: `SST preset ${sst.id} lists symbologies [${sst.symbologies.join(", ")}], not ${symbology}.`,
+      where: "/sstPresetId",
+      hint: `Use ${defaultPresetFor(symbology)} or pick a matching SST preset.`,
+    }));
+  }
+  if (dotCandidates.length === 0) {
+    findings.push(makeFinding({
+      kind: "warning",
+      code: "geometry.x_outside_profile",
+      message: `Printer ${printer.id} (${printer.dotsPerMm} dpmm) has 0 integer dot candidates for ${sst.id} (${sst.minXmm}-${sst.maxXmm} mm).`,
+      where: "/moduleDots",
+      hint: "Route this job to a 300 dpi (11.8 or 12.0 dpmm) printer profile.",
+    }));
+  }
+  if (moduleDotsValue !== null && !Number.isInteger(moduleDotsValue)) {
+    findings.push(makeFinding({
+      kind: "warning",
+      code: "geometry.non_integer_dots",
+      message: `Requested moduleDots=${moduleDotsValue} is non-integer and will be rejected by Gate 2.`,
+      where: "/moduleDots",
+    }));
+  }
+  if (effectiveLabel.widthMm > printer.maxPrintWidthMm + 1e-9) {
+    findings.push(makeFinding({
+      kind: "warning",
+      code: "geometry.does_not_fit",
+      message: `Label width ${effectiveLabel.widthMm} mm exceeds printer max width ${printer.maxPrintWidthMm} mm.`,
+      where: "/labelSpec/widthMm",
+    }));
+  }
+
+  const usableWidthMm = Number((effectiveLabel.widthMm - 2 * effectiveLabel.marginMm).toFixed(4));
+  const usableHeightMm = Number((effectiveLabel.heightMm - 2 * effectiveLabel.marginMm).toFixed(4));
+  const effectiveXmm = Number.isFinite(moduleDotsValue) && moduleDotsValue > 0
+    ? Number((moduleDotsValue / printer.dotsPerMm).toFixed(4))
+    : null;
+
+  return {
+    version: BQA_ENGINE_VERSION,
+    fields: {
+      payload: _dtEntry(payloadValue, payloadWritten),
+      symbology: _dtEntry(symbology, symWritten),
+      printerProfileId: _dtEntry(printerProfileId, printerWritten),
+      labelSpecId: _dtEntry(labelSpecId, labelIdWritten),
+      "labelSpec.widthMm": _dtEntry(effectiveLabel.widthMm, widthWritten),
+      "labelSpec.heightMm": _dtEntry(effectiveLabel.heightMm, heightWritten),
+      "labelSpec.marginMm": _dtEntry(effectiveLabel.marginMm, marginWritten),
+      sstPresetId: _dtEntry(sstPresetId, sstWritten),
+      moduleDots: _dtEntry(moduleDotsValue, moduleDotsWritten),
+      barHeightMm: _dtEntry(barHeightValue, barHeightWritten),
+      bwrDots: _dtEntry(bwrValue, bwrWritten),
+      qrEcc: _dtEntry(qrEccValue, qrEccWritten),
+      code39Mod43: _dtEntry(mod43Value, mod43Written),
+      requireGs1: _dtEntry(requireGs1Value, requireGs1Written),
+      requiredAis: _dtEntry(requiredAisValue, requiredAisWritten),
+      payloadFormat: _dtEntry(payloadFormatValue, payloadFormatWritten),
+      runDegradations: _dtEntry(runDegradationsValue, runDegradationsWritten),
+      maxNoReads: _dtEntry(maxNoReadsValue, maxNoReadsWritten),
+    },
+    derived: {
+      dotsPerMm: printer.dotsPerMm,
+      printerNativeLanguage: printer.nativeLanguage,
+      usableWidthMm,
+      usableHeightMm,
+      effectiveXmm,
+      barHeightDots: isLinear && Number.isFinite(barHeightValue) ? mmToDotsCeil(barHeightValue, printer.dotsPerMm) : 0,
+      quietModules: sst.quietModules,
+      sstRangeMm: [sst.minXmm, sst.maxXmm],
+      dotCandidates,
+    },
+    maturity: {
+      approvalPipeline: "stable",
+      optInCapabilities: EXPERIMENTAL_CAPABILITIES,
+    },
+    findings,
+  };
+}
+
+/**
+ * Formats an `explainLabelRequest` output into concise operator-readable lines
+ * tagging every parameter as `[written]` or `[default]`.
+ */
+function renderExplainText(explained) {
+  const lines = [`BarcodeQA Explain (v${explained.version})`];
+  for (const [key, entry] of Object.entries(explained.fields)) {
+    const tag = entry.source === "written" ? "[written]" : "[default]";
+    const val = typeof entry.value === "object" ? JSON.stringify(entry.value) : String(entry.value);
+    lines.push(`  ${tag.padEnd(10)} ${key.padEnd(20)} = ${val}`);
+  }
+  const d = explained.derived;
+  lines.push(`Derived:`);
+  lines.push(`  dotsPerMm=${d.dotsPerMm}, usable=${d.usableWidthMm}x${d.usableHeightMm} mm, X=${d.effectiveXmm ?? "none"} mm, candidates=[${d.dotCandidates.map((c) => `${c.moduleDots}dot/${c.xMm}mm`).join(", ")}]`);
+  if (explained.findings.length > 0) {
+    lines.push(`Findings (${explained.findings.length}):`);
+    for (const f of explained.findings) {
+      lines.push(`  [${f.kind}:${f.code}] ${f.where} — ${f.message}`);
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Emits a Draft 2020-12 JSON Schema for BQA inputs and contracts.
+ * Targets: "all" | "approval" | "verifier" | "decode" | "benchmark" | "patch".
+ */
+function buildBqaJsonSchema(target = "all") {
+  const validTargets = new Set(["all", "approval", "verifier", "decode", "benchmark", "patch"]);
+  if (!validTargets.has(target)) {
+    throw new BqaError("input.invalid_option", `Unknown schema target: ${target}`, {
+      where: "/target",
+      hint: `Choose one of: ${[...validTargets].join(", ")}.`,
+    });
+  }
+
+  const printerIds = Object.keys(PRINTER_PROFILES);
+  const labelIds = Object.keys(LABEL_SPECS);
+  const sstIds = Object.keys(SST_PRESETS);
+  const faultNames = Object.keys(FAULT_HOOKS);
+
+  const defs = {
+    approvalRequest: {
+      type: "object",
+      additionalProperties: false,
+      required: ["payload"],
+      properties: {
+        payload: { type: "string", minLength: 1, maxLength: 4096 },
+        symbology: { type: "string", enum: [...SUPPORTED_SYMBOLOGIES], default: "CODE128" },
+        printerProfileId: { type: "string", enum: printerIds, default: "toshiba-bfv4-gs-203" },
+        labelSpecId: { type: "string", enum: labelIds, default: "70x30" },
+        labelSpec: {
+          type: "object",
+          additionalProperties: false,
+          required: ["widthMm", "heightMm"],
+          properties: {
+            widthMm: { type: "number", exclusiveMinimum: 0, maximum: 500 },
+            heightMm: { type: "number", exclusiveMinimum: 0, maximum: 500 },
+            marginMm: { type: "number", minimum: 0, maximum: 100, default: 2 },
+          },
+        },
+        sstPresetId: { type: ["string", "null"], enum: [...sstIds, null], default: null },
+        moduleDots: { type: ["integer", "null"], minimum: 1, maximum: 64, default: null },
+        barHeightMm: { type: ["number", "null"], exclusiveMinimum: 0, maximum: 200, default: null },
+        bwrDots: { type: "integer", minimum: 0, maximum: 8, default: 0 },
+        qrEcc: { type: "string", enum: ["L", "M", "Q", "H"], default: "M" },
+        code39Mod43: { type: "boolean", default: true },
+        hriText: { type: ["string", "null"], default: null },
+        requiredAis: { type: "array", items: { type: "string", pattern: "^[0-9]{2,4}$" }, default: [] },
+        requireGs1: { type: "boolean", default: false },
+        requireSymbology: { type: "boolean", default: false },
+        renderSvg: { type: "boolean", default: true },
+        renderPng: { type: "boolean", default: false },
+        runDegradations: { type: "boolean", default: false },
+        maxNoReads: { type: ["integer", "null"], minimum: 0, maximum: 13, default: null },
+        payloadFormat: { type: "string", enum: ["auto", "digital-link"], default: "auto" },
+      },
+    },
+    verifierRecord: {
+      type: "object",
+      additionalProperties: true,
+      required: ["lotId", "isoStandard", "overallGrade", "apertureMm", "wavelengthNm", "calibratedAt"],
+      properties: {
+        lotId: { type: "string", minLength: 1 },
+        isoStandard: { type: "string", enum: ["ISO/IEC 15416", "ISO/IEC 15415", "ISO/IEC 29158"] },
+        overallGrade: { type: "number", minimum: 0, maximum: 4 },
+        apertureMm: { type: "number", exclusiveMinimum: 0 },
+        wavelengthNm: { type: "number", minimum: 600, maximum: 700 },
+        calibratedAt: { type: "string", format: "date-time" },
+        instrumentModel: { type: "string" },
+        operatorId: { type: "string" },
+      },
+    },
+    decodeRequest: {
+      type: "object",
+      additionalProperties: false,
+      required: ["width", "height", "grayBase64"],
+      properties: {
+        width: { type: "integer", minimum: 1, maximum: 8192 },
+        height: { type: "integer", minimum: 1, maximum: 8192 },
+        grayBase64: { type: "string", minLength: 1 },
+        invertLuminance: { type: "boolean", default: false },
+        code39Mod43: { type: "boolean", default: false },
+        recover: { type: "boolean", default: true },
+        aimLine: { type: "boolean", default: false },
+        budgetMs: { type: "number", minimum: 1, maximum: 5000, default: 80 },
+        minAgreement: { type: "integer", minimum: 1, maximum: 10, default: 2 },
+        phaseSweep: { type: "boolean", default: false },
+        binarizationVote: { type: "boolean", default: false },
+        recordAttempts: { type: "boolean", default: false },
+        faultHook: {
+          type: ["string", "null"],
+          enum: [...faultNames, null],
+          default: null,
+          "x-status": "test-only",
+        },
+      },
+    },
+    benchmarkCase: {
+      type: "object",
+      "x-status": "experimental",
+      additionalProperties: false,
+      required: ["id", "title", "evidenceColumn", "runner", "inputs", "acceptance"],
+      properties: {
+        id: { type: "string", pattern: "^[a-z0-9_.-]+$" },
+        title: { type: "string", minLength: 1 },
+        description: { type: "string" },
+        evidenceColumn: {
+          type: "string",
+          enum: ["self_consistency", "synthetic_stress", "cross_code", "field_instrument"],
+        },
+        runner: {
+          type: "string",
+          enum: ["roundtrip_matrix", "stress_13axis", "breakdown_sweep", "digital_link_offline", "gs1_cross_oracle"],
+        },
+        inputs: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["path", "sha256"],
+            properties: {
+              path: { type: "string", minLength: 1 },
+              sha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
+            },
+          },
+        },
+        params: { type: "object" },
+        acceptance: { type: "object" },
+      },
+    },
+    jsonPatchDocument: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["op", "path"],
+        properties: {
+          op: { type: "string", enum: ["add", "remove", "replace", "move", "copy", "test"] },
+          path: { type: "string" },
+          from: { type: "string" },
+          value: {},
+        },
+      },
+    },
+    finding: {
+      type: "object",
+      required: ["kind", "code", "message"],
+      properties: {
+        kind: { type: "string", enum: [...FINDING_KINDS] },
+        code: { type: "string" },
+        message: { type: "string" },
+        where: { type: ["string", "null"] },
+        hint: { type: ["string", "null"] },
+        details: { type: ["object", "null"] },
+      },
+    },
+    experimentalCapabilities: {
+      type: "object",
+      "x-status": "experimental",
+      description: "Opt-in diagnostic/heuristic features that do not substitute for ISO/IEC 15426-1/-2 verification.",
+      properties: {
+        artwork: { type: "object", "x-status": "experimental" },
+        breakdown: { type: "object", "x-status": "experimental" },
+        contracts: { type: "object", "x-status": "experimental" },
+      },
+    },
+  };
+
+  const targetMap = {
+    approval: "approvalRequest",
+    verifier: "verifierRecord",
+    decode: "decodeRequest",
+    benchmark: "benchmarkCase",
+    patch: "jsonPatchDocument",
+  };
+
+  if (target === "all") {
+    return {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      $id: `https://technoetic.github.io/bqa/schemas/v${BQA_ENGINE_VERSION}/all.json`,
+      title: `BarcodeQA v${BQA_ENGINE_VERSION} Contract Schemas`,
+      description: "Machine-readable contracts for BarcodeQA pre-print approval, decode, verifier records, benchmarks, and RFC 6902 patches.",
+      $defs: defs,
+    };
+  }
+
+  const defName = targetMap[target];
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: `https://technoetic.github.io/bqa/schemas/v${BQA_ENGINE_VERSION}/${target}.json`,
+    title: `BarcodeQA v${BQA_ENGINE_VERSION} — ${defName}`,
+    ...defs[defName],
+  };
+}
+
+// --- Atomic RFC 6902 JSON Patch + RFC 6901 JSON Pointer ---
+
+function _dtParsePointer(pointer, opIndex, fieldName) {
+  if (typeof pointer !== "string") {
+    throw new BqaError("patch.operation_failed", `Operation ${opIndex} field '${fieldName}' must be a string JSON Pointer.`, {
+      where: `/${opIndex}/${fieldName}`,
+    });
+  }
+  if (pointer === "") return [];
+  if (!pointer.startsWith("/")) {
+    throw new BqaError("patch.operation_failed", `Invalid RFC 6901 JSON Pointer '${pointer}' (must start with '/' or be empty).`, {
+      where: `/${opIndex}/${fieldName}`,
+    });
+  }
+  const tokens = pointer.slice(1).split("/").map((raw) => {
+    if (/~(?![01])/.test(raw)) {
+      throw new BqaError("patch.operation_failed", `Invalid escape sequence in JSON Pointer '${pointer}'.`, {
+        where: `/${opIndex}/${fieldName}`,
+      });
+    }
+    const decoded = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (_dtForbiddenPointerTokens.has(decoded)) {
+      throw new BqaError("patch.operation_failed", `Forbidden prototype key '${decoded}' in JSON Pointer.`, {
+        where: `/${opIndex}/${fieldName}`,
+      });
+    }
+    return decoded;
+  });
+  return tokens;
+}
+
+function _dtParseArrayIndex(token, length, allowAppend, opIndex, pointer) {
+  if (allowAppend && token === "-") return length;
+  if (!/^(0|[1-9][0-9]*)$/.test(token)) {
+    throw new BqaError("patch.operation_failed", `Invalid array index '${token}' at '${pointer}'.`, {
+      where: `/${opIndex}/path`,
+    });
+  }
+  const idx = Number(token);
+  const max = allowAppend ? length : length - 1;
+  if (idx < 0 || idx > max) {
+    throw new BqaError("patch.operation_failed", `Array index ${idx} out of bounds (length ${length}) at '${pointer}'.`, {
+      where: `/${opIndex}/path`,
+    });
+  }
+  return idx;
+}
+
+function _dtResolveParent(root, tokens, opIndex, pointer) {
+  let cur = root;
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const tok = tokens[i];
+    if (Array.isArray(cur)) {
+      const idx = _dtParseArrayIndex(tok, cur.length, false, opIndex, pointer);
+      cur = cur[idx];
+    } else if (cur && typeof cur === "object" && Object.prototype.hasOwnProperty.call(cur, tok)) {
+      cur = cur[tok];
+    } else {
+      throw new BqaError("patch.operation_failed", `Missing parent container segment '${tok}' for pointer '${pointer}'.`, {
+        where: `/${opIndex}/path`,
+      });
+    }
+  }
+  if (cur === null || typeof cur !== "object") {
+    throw new BqaError("patch.operation_failed", `Parent target is not an object or array at '${pointer}'.`, {
+      where: `/${opIndex}/path`,
+    });
+  }
+  return { parent: cur, key: tokens[tokens.length - 1] };
+}
+
+function _dtGetValue(root, tokens, opIndex, pointer) {
+  let cur = root;
+  for (const tok of tokens) {
+    if (Array.isArray(cur)) {
+      const idx = _dtParseArrayIndex(tok, cur.length, false, opIndex, pointer);
+      cur = cur[idx];
+    } else if (cur && typeof cur === "object" && Object.prototype.hasOwnProperty.call(cur, tok)) {
+      cur = cur[tok];
+    } else {
+      throw new BqaError("patch.operation_failed", `Pointer '${pointer}' does not exist.`, {
+        where: `/${opIndex}`,
+      });
+    }
+  }
+  return cur;
+}
+
+function _dtApplySingleOp(root, op, opIndex) {
+  if (!op || typeof op !== "object" || Array.isArray(op)) {
+    throw new BqaError("patch.operation_failed", `Patch entry at index ${opIndex} must be an object.`, {
+      where: `/${opIndex}`,
+    });
+  }
+  const kind = op.op;
+  const pathTokens = _dtParsePointer(op.path, opIndex, "path");
+
+  if (kind === "add") {
+    if (!Object.prototype.hasOwnProperty.call(op, "value")) {
+      throw new BqaError("patch.operation_failed", `add operation at index ${opIndex} requires 'value'.`, {
+        where: `/${opIndex}/value`,
+      });
+    }
+    const val = _dtDeepClone(op.value);
+    if (pathTokens.length === 0) return val;
+    const { parent, key } = _dtResolveParent(root, pathTokens, opIndex, op.path);
+    if (Array.isArray(parent)) {
+      const idx = _dtParseArrayIndex(key, parent.length, true, opIndex, op.path);
+      parent.splice(idx, 0, val);
+    } else {
+      parent[key] = val;
+    }
+    return root;
+  }
+
+  if (kind === "remove") {
+    if (pathTokens.length === 0) {
+      throw new BqaError("patch.operation_failed", "Cannot remove the root document.", {
+        where: `/${opIndex}/path`,
+      });
+    }
+    const { parent, key } = _dtResolveParent(root, pathTokens, opIndex, op.path);
+    if (Array.isArray(parent)) {
+      const idx = _dtParseArrayIndex(key, parent.length, false, opIndex, op.path);
+      parent.splice(idx, 1);
+    } else if (Object.prototype.hasOwnProperty.call(parent, key)) {
+      delete parent[key];
+    } else {
+      throw new BqaError("patch.operation_failed", `Cannot remove non-existent key '${key}' at '${op.path}'.`, {
+        where: `/${opIndex}/path`,
+      });
+    }
+    return root;
+  }
+
+  if (kind === "replace") {
+    if (!Object.prototype.hasOwnProperty.call(op, "value")) {
+      throw new BqaError("patch.operation_failed", `replace operation at index ${opIndex} requires 'value'.`, {
+        where: `/${opIndex}/value`,
+      });
+    }
+    const val = _dtDeepClone(op.value);
+    if (pathTokens.length === 0) return val;
+    const { parent, key } = _dtResolveParent(root, pathTokens, opIndex, op.path);
+    if (Array.isArray(parent)) {
+      const idx = _dtParseArrayIndex(key, parent.length, false, opIndex, op.path);
+      parent[idx] = val;
+    } else if (Object.prototype.hasOwnProperty.call(parent, key)) {
+      parent[key] = val;
+    } else {
+      throw new BqaError("patch.operation_failed", `Cannot replace non-existent key '${key}' at '${op.path}'.`, {
+        where: `/${opIndex}/path`,
+      });
+    }
+    return root;
+  }
+
+  if (kind === "move") {
+    const fromTokens = _dtParsePointer(op.from, opIndex, "from");
+    // RFC 6902 §4.4: `from` must not be a proper prefix of `path`.
+    if (fromTokens.length < pathTokens.length && fromTokens.every((t, i) => t === pathTokens[i])) {
+      throw new BqaError("patch.operation_failed", `Cannot move '${op.from}' into its own descendant '${op.path}'.`, {
+        where: `/${opIndex}/path`,
+      });
+    }
+    const val = _dtDeepClone(_dtGetValue(root, fromTokens, opIndex, op.from));
+    if (op.from === op.path) return root;
+    const afterRemove = _dtApplySingleOp(root, { op: "remove", path: op.from }, opIndex);
+    return _dtApplySingleOp(afterRemove, { op: "add", path: op.path, value: val }, opIndex);
+  }
+
+  if (kind === "copy") {
+    const fromTokens = _dtParsePointer(op.from, opIndex, "from");
+    const val = _dtDeepClone(_dtGetValue(root, fromTokens, opIndex, op.from));
+    return _dtApplySingleOp(root, { op: "add", path: op.path, value: val }, opIndex);
+  }
+
+  if (kind === "test") {
+    if (!Object.prototype.hasOwnProperty.call(op, "value")) {
+      throw new BqaError("patch.operation_failed", `test operation at index ${opIndex} requires 'value'.`, {
+        where: `/${opIndex}/value`,
+      });
+    }
+    const actual = _dtGetValue(root, pathTokens, opIndex, op.path);
+    if (!_dtDeepEqual(actual, op.value)) {
+      throw new BqaError("patch.operation_failed", `RFC 6902 test assertion failed at '${op.path}'.`, {
+        where: `/${opIndex}/path`,
+        details: { expected: op.value, actual },
+      });
+    }
+    return root;
+  }
+
+  throw new BqaError("patch.operation_failed", `Unsupported RFC 6902 op '${String(kind)}'.`, {
+    where: `/${opIndex}/op`,
+    hint: "Supported ops are: add, remove, replace, move, copy, test.",
+  });
+}
+
+/**
+ * Applies an RFC 6902 JSON Patch document atomically to a deep clone of `doc`.
+ * Never mutates the original `doc`. If any operation fails, or if `validator(patched)`
+ * returns `{ ok: false, message, where, hint }` or throws, no patched output is committed.
+ */
+function applyAtomicJsonPatch(doc, ops, { validator = null, canonical = true } = {}) {
+  if (!Array.isArray(ops)) {
+    throw new BqaError("patch.operation_failed", "RFC 6902 patch document must be a JSON array of operations.", {
+      where: "/",
+    });
+  }
+  let working = _dtDeepClone(doc);
+  for (let i = 0; i < ops.length; i++) {
+    working = _dtApplySingleOp(working, ops[i], i);
+  }
+  if (typeof validator === "function") {
+    const check = validator(working);
+    if (check && check.ok === false) {
+      throw new BqaError(
+        check.code || "patch.operation_failed",
+        check.message || "Patched document failed post-patch validation.",
+        {
+          where: check.where ?? "/",
+          hint: check.hint ?? "Fix the patch operations so the resulting document satisfies BQA constraints.",
+          details: check.details ?? null,
+        },
+      );
+    }
+  }
+  return {
+    ok: true,
+    appliedOps: ops.length,
+    document: canonical ? _dtSortKeysDeep(working) : working,
+    canonicalJson: canonicalJsonStringify(working),
+  };
+}
+
 // === lib/browser/mes-plugin.mjs ===
 /**
  * Drop-In Web MES Browser Plugin (`mes-barcode-bqa`).
@@ -8938,7 +10618,7 @@ function installMesBarcodePlugin(config = {}) {
   };
 }
 
-  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, analyzeArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, buildMatchedControlSample, queryMultiLayerStatus, detectLayerDisagreement, generationLadder, checkReaderFreshness, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
+  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, analyzeArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, buildMatchedControlSample, queryMultiLayerStatus, detectLayerDisagreement, generationLadder, checkReaderFreshness, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
   if (typeof globalScope !== "undefined") globalScope.MesBarcodeBqa = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);

@@ -1,0 +1,60 @@
+# BarcodeQA (`mes-barcode-bqa`) v0.4.0 — LLM & Operator Navigation Guide
+
+> Zero-runtime-dependency industrial Barcode Quality Assurance (BQA) engine for Web MES, thermal transfer printers (TPCL / ZPL II), GS1 Release 26.0 / GS1 Digital Link, and offline barcode verification.
+> Runs on Node.js >= 22.16.0 (ESM) and browsers (`dist/mes-barcode-bqa.mjs`, `dist/mes-barcode-bqa.global.js`). `lib/core/*` has zero `node:*` imports.
+
+## Core Design Contracts
+
+1. **Integer-Dot Alignment (Zero Fractional Pitch):** Physical X-dimension is `X = moduleDots / dotsPerMm`. Fractional `moduleDots` and impossible `(printer, SST)` combinations (such as GS1 SST 4 on 203 dpi / 8.0 dpmm) are rejected before printing.
+2. **Pre-Print 6-Gate Approval + Independent Round-Trip Verification:** Every approved symbol is decoded back from its rendered 1-bit bitmap by independent internal decoders plus the pinned embedded offline reader (`vendor/zxing-reader.mjs`) with zero repair enabled.
+3. **Strict Duplicate-Key JSON Parsing:** REST (`lib/server/bqa-server.mjs`) and CLI JSON inputs (`explain --in`, `patch`, `status --facts`) reject duplicate object keys with `json.duplicate_key` and RFC 6901 `where` pointers.
+4. **Error Codes & Non-Refusal Findings:** Single-source registry in `lib/core/diagnostics.mjs`, generated into `docs/reference/error-codes.md`. Diagnostic `info` / `warning` findings are carried separately from fatal refusals.
+5. **Evidence Boundaries (Never Conflate Columns):**
+   - `self_consistency`: deterministic encoder/decoder round-trip, G0 byte-reproducibility, unit tests.
+   - `synthetic_stress`: 13-axis degradation stress profile (`degrade`) and 90% synthetic read-rate breakdown sweep (`breakdown`).
+   - `cross_code`: independent offline reader cross-check (`vendor/zxing-reader.mjs`) and GS1 syntax cross-oracle checks.
+   - `field_instrument`: calibrated physical ISO/IEC 15426-1/-2 verifier records (`verifier`). Software never claims physical ISO certification.
+   - `--quick` benchmark runs always stamp `status: "SMOKE"`, never `"PASS"`.
+
+## CLI Subcommands (`node scripts/barcode-bqa.mjs <cmd>`)
+
+- `check --project <dir> [--fail-on-finding] [--json]` — Audit a Web MES codebase against 21 static controls (`B01`–`B21`) + hidden Unicode scan.
+- `approve --payload <str> [--symbology ...] [--printer ...] [--label ...] [--sst ...] [--dots <int>] [--svg-out <file>] [--png-out <file>] [--stress] [--json]` — Run 6-gate pre-print approval and optionally emit 1-bit SVG/PNG.
+- `plan --payload <str> [--symbology ...] [--printer ...] [--label ...] [--max-no-reads 0..13]` — Recommend integer dot pitch across valid SST candidates.
+- `validate --payload <str> [--printer ...] [--label ...] [--sst ...] [--dots <num>] [--json]` — Validate payload, geometry, and integer-dot candidates without writing files.
+- `tpcl --payload <str> [--dots 3] [--pitch 33] [--width 70] [--height 30] [--raster] [--json]` — Emit approved Toshiba TPCL command packet.
+- `zpl --payload <str> [--dots 3] [--bar-height-dots 104] [--gs1] [--raster] [--json]` — Emit approved Zebra ZPL II command packet.
+- `gs1 --payload <str> [--kinds GS1_DIGITAL_LINK] [--json]` — Parse & validate GS1 Release 26.0 / MES compound payloads.
+- `dl-parse --payload <uri> [--require-https] [--compressed auto|true|false] [--json]` — Parse GS1 Digital Link URIs (path or compressed query) offline.
+- `artwork --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--json]` — Opt-in heuristic 660 nm contrast & geometry check (`experimental`; not ISO verifier certification).
+- `breakdown --payload <str> [--symbology DATAMATRIX] [--dots <int>] [--frames 12] [--seed 42] [--axis ...] [--target 0.9] [--json]` — Opt-in synthetic 90% read-rate breakdown-threshold sweep (`experimental`).
+- `status [--strict] [--now <iso>] [--facts <json-file>] [--json]` — Offline reader/standard/profile freshness gate and generation ladder.
+- `degrade --payload <str> [--symbology ...] [--dots <int>] [--max-no-reads 0..13]` — Run all 13 deterministic degradation stress tests.
+- `lcl [--target 0.999] [--max-failures 0] [--trials N --failures F] [--json]` — Exact Clopper-Pearson one-sided 95% LCL calculator.
+- `profiles [--json]` — List verified printer profiles, label specs, and GS1 SST presets.
+- `explain [--in <json-file>] [--payload <str> ...] [--json]` — Print resolved request fields with `[written]` vs `[default]` provenance and derived physical geometry.
+- `schema [--target all|approval|verifier|decode|benchmark|patch]` — Emit Draft 2020-12 JSON Schema (`x-status: experimental` on heuristic/preview sections).
+- `patch --in <json-file> --ops <patch-file-or-json> [--out <file> | --in-place] [--validate-approval] [--force] [--json]` — Atomically apply RFC 6902 JSON Patch with strict duplicate-key parsing and sorted-key canonical output.
+- `demo --out <new-html-file> [--force]` — Generate self-contained offline interactive HTML workbench.
+- `serve [--host 127.0.0.1] [--port 4318]` — Loopback-only REST service (`BQA_SERVER_TOKEN` >= 24 chars required).
+
+## Verification & Compatibility Gates (`package.json`)
+
+- `npm run verify` — Full local gate (browser bundle freshness, doc/link/table parity, anti-silent-skip test manifest, G0 3-tier compat check, 311-label suite, 40-scene camera suite, 24 Digital Link cases, 162 breakdown frames, quick smoke benchmark, standard & extended benchmarks).
+- `node scripts/g0-compat.mjs check` — G0 3-tier compatibility gate (Tier A CLI + refusal corpus, Tier B double-run path-length byte reproducibility with monotonically shrinking `test/compat/masks.json`, Tier C structural/numeric comparison).
+- `node scripts/check-test-manifest.mjs run` — Executes every required test file in `test/manifest.json` and fails closed on any silent skip (`coverage_lost`).
+- `node scripts/bench-runner.mjs list|show|run|report` — Prescribed-before-execution benchmark harness with SHA-256 input pinning and 4 separated evidence columns.
+- `node scripts/gen-error-codes.mjs --check` — Verifies `docs/reference/error-codes.md` matches `ERROR_CODE_CATALOGUE` byte-for-byte.
+
+## Key Files
+
+- `lib/core/index.mjs` — Isomorphic core entry point (zero `node:*` imports).
+- `lib/core/diagnostics.mjs` — Error code catalogue, `BqaError`, `parseStrictJson`, `makeFinding`, deterministic `BQA_TEST_FAULT` hooks.
+- `lib/core/design-tools.mjs` — `explainLabelRequest`, `buildBqaJsonSchema`, `applyAtomicJsonPatch`.
+- `lib/core/vision.mjs` — 3-tier adaptive vision cascade (`recordAttempts` trace + `faultHook`).
+- `lib/core/approve.mjs` — 6-gate pre-print approval & pixel-exact SVG/PNG emission.
+- `lib/server/bqa-server.mjs` — Loopback-only HTTP server with strict duplicate-key JSON body parser.
+- `docs/reference/error-codes.md` — Generated error code catalogue (32 codes).
+- `docs/verification.md` — Verification methodology and evidence boundaries.
+- `docs/standards-and-math.md` — GS1 / ISO geometry, integer-dot math, Clopper-Pearson LCL.
+- `docs/references.md` — Numbered bibliography (60 references) and license boundaries.

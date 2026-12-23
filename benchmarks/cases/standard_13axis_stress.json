@@ -1,0 +1,27 @@
+{
+  "id": "standard_13axis_stress",
+  "title": "13-Axis Synthetic Degradation Stress Suite (CODE128, QR, DATAMATRIX)",
+  "description": "Prescribed synthetic degradation benchmark across all 13 deterministic optical/thermal/damage conditions. Synthetic stress column only — never substitutes for calibrated ISO/IEC 15426 verifier grading.",
+  "evidenceColumn": "synthetic_stress",
+  "runner": "stress_13axis",
+  "inputs": [
+    {
+      "path": "vendor/zxing-reader.mjs",
+      "sha256": "c69e89b9e2a783ea5534e36e1830ef05c6ca3af73fee7cd272cab4ad61299b2c"
+    }
+  ],
+  "params": {
+    "symbologies": ["CODE128", "QR", "DATAMATRIX"],
+    "moduleDots": [2, 3, 4],
+    "payloads": ["AB1234", "LOT001", "K23B07"],
+    "labelSpecId": "70x50",
+    "quickSymbologies": ["CODE128", "DATAMATRIX"],
+    "quickModuleDots": [3],
+    "quickPayloads": ["AB1234"]
+  },
+  "acceptance": {
+    "maxCleanMisses": 0,
+    "maxMisreads": 0,
+    "minDegradedReadRate": 0.80
+  }
+}

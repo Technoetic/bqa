@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "policy": "Monotonically shrinking mask list. Only timing and run-identity leaves may be masked. Physics, geometry, approval, payload, reasonCodes, grade, and digest leaves are strictly forbidden.",
+  "allowedMasks": [
+    {
+      "key": "elapsedMs",
+      "category": "timing",
+      "reason": "Wall-clock execution time varies across CPUs and CI runners."
+    }
+  ],
+  "forbiddenKeys": [
+    "approved",
+    "reasonCodes",
+    "sha256",
+    "moduleDots",
+    "xMm",
+    "widthDots",
+    "heightDots",
+    "quietLeftDots",
+    "quietRightDots",
+    "bwrDots",
+    "overallGrade",
+    "predictedGrade",
+    "noReads",
+    "misreads",
+    "payload",
+    "canonicalElementString",
+    "expectedRawHex",
+    "ok",
+    "code",
+    "where",
+    "findingsCount"
+  ]
+}

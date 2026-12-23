@@ -42,6 +42,9 @@ node scripts/barcode-bqa.mjs dl-parse --payload "https://example.com/01/09506000
 node scripts/barcode-bqa.mjs artwork --payload LOT-007 --dots 3
 node scripts/barcode-bqa.mjs breakdown --payload DM-01 --symbology DATAMATRIX --axis rotationDeg,noiseSigma --frames 4
 node scripts/barcode-bqa.mjs status --json
+node scripts/barcode-bqa.mjs explain --payload LOT-007 --printer toshiba-bfv4-ts-300 --dots 4
+node scripts/barcode-bqa.mjs schema --target approval
+node scripts/barcode-bqa.mjs patch --in request.json --ops '[{"op":"replace","path":"/moduleDots","value":4}]' --validate-approval
 node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-finding
 ```
 
@@ -57,6 +60,16 @@ node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-
 | 인쇄 | 프린터별 정수 도트, 여백, 사람이 읽는 문구의 높이, 안전한 바 폭 보정, 1비트 PNG와 SVG. GS1·한글 등은 승인된 도트맵으로 TPCL 또는 ZPL을 생성합니다. |
 | 입력 | 두 프레임의 일치 확인, HID 한글 입력기 복구, Web Serial 구분자 보존, 사진의 복수 코드 거부, 승인 라벨 형식과 원문 대조 |
 | 집계 | 첫 시도, 재시도, 중복 전송, 미판독, 오독, MES 저장 확인을 따로 기록합니다. `stratumKey`로 장비·작업조별 관측값을 분리할 수 있습니다. |
+
+## 0.4.0에서 달라진 점
+
+- 기존 21개 정적 통제(`B01`–`B21`), 13종 손상 시험, 8계층 실패 텔레메트리, 기본 승인·인쇄·저장·판독 동작과 런타임 의존성 0은 그대로 유지하면서 검증·호환성·진단 아키텍처를 강화했습니다(`bsafdi/axionMultiPhysics` BSD-3-Clause 검증 아키텍처 개념 참고, 순수 JS 클린룸 구현·코드 미복사).
+- **G0 3-Tier 호환성 게이트**(`scripts/g0-compat.mjs`, `npm run check:g0`): Tier A(CLI 출력 및 8종 거부 코퍼스), Tier B(경로 길이가 다른 두 임시 디렉터리에서 2회 실행한 SVG/PNG/TPCL/ZPL 바이트 동일성), Tier C(구조·키 순서·수치 허용오차)와 단조 축소 마스크 정책(`test/compat/masks.json`)을 강제합니다.
+- **단일 출처 에러 코드 카탈로그 및 엄격 JSON 파서**(`lib/core/diagnostics.mjs`, [오류 코드 레퍼런스](docs/reference/error-codes.md)): 32개 표준 `area.problem` 코드와 `where`/`hint`/`details` 구조를 단일 정의에서 생성하고, REST 및 CLI JSON 입력에서 중복 객체 키를 `json.duplicate_key`로 거부합니다.
+- **비전 캐스케이드 단계 추적 및 결정적 Fault-Injection 훅**(`lib/core/vision.mjs`): opt-in `recordAttempts:true`로 `cascadeStage`·`cascadeAttempts[]`·비거부 `findings[]`(`info` vs `warning`)를 기록하며, `BQA_TEST_FAULT`/`faultHook`은 미등록 훅 이름을 즉시 거부(`fault.unknown_hook`)하고 활성 훅에 `fault.hook_active` 경고를 강제 각인합니다.
+- **사전 규정 4-열 증거 벤치마크 하네스**(`scripts/bench-runner.mjs`, `benchmarks/cases/*.json`): 실행 전 입력 파일 SHA-256을 검증하고 `self_consistency`·`synthetic_stress`·`cross_code`·`field_instrument`(`UNMEASURED`) 4개 증거 열을 분리합니다. `--quick` 축소 실행은 `PASS`가 아닌 `SMOKE`만 기록합니다.
+- **에이전트·운영자용 CLI 3종 및 `llms.txt`**: `explain`(` [written]`/`[default]` 출처 표기), `schema`(Draft 2020-12 JSON Schema, `x-status: experimental` 구분), 원자적 RFC 6902 `patch`(프로토타입 오염 차단 및 검증 실패 시 무수정 롤백)와 [LLM/운영자 안내서](llms.txt)를 추가했습니다.
+- **CI 침묵 건너뛰기 방지(`coverage_lost`) 및 문서·앵커·라이선스 정합성**: `test/manifest.json` + `scripts/check-test-manifest.mjs`로 테스트 누락·`SKIP`을 차단하고, `verify.yml` CI 누락(`verify:digital-link`, `verify:breakdown`)을 해소했으며, 상대 링크·GitHub `#heading` 앵커·README 표 정합성과 프로세스/라이선스 격리 규칙 테스트를 추가했습니다.
 
 ## 0.3.0에서 달라진 점
 
