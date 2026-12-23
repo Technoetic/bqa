@@ -26,14 +26,19 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Run full Node.js test suite
-        run: npm test
+      - name: Run full Node.js test suite via anti-silent-skip manifest
+        run: npm run check:manifest
 
-      - name: Verify offline browser bundle freshness
-        run: npm run check:browser
+      - name: Verify offline browser bundle freshness and error-code catalogue
+        run: |
+          npm run check:browser
+          npm run check:error-codes
 
-      - name: Run doc-code parity and hygiene checks
+      - name: Run doc-code parity, anchor verification and hygiene checks
         run: npm run parity
+
+      - name: Run G0 3-tier compatibility gate and refusal corpus
+        run: npm run check:g0
 
       - name: Audit clean MES fixture (must pass with 0 findings)
         run: node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-finding --json
@@ -49,10 +54,13 @@ jobs:
             });
           '
 
-      - name: Verify PNG pixels, label decisions and scan quality
+      - name: Verify PNG pixels, label decisions, Digital Link, breakdown and scan quality
         run: |
           npm run verify:labels
           npm run verify:camera
+          npm run verify:digital-link
+          npm run verify:breakdown
+          npm run bench:quick
           node scripts/benchmark-labels.mjs --check
           node scripts/benchmark-labels.mjs --extended --check
 

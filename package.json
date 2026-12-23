@@ -1,7 +1,7 @@
 {
   "name": "mes-barcode-bqa",
-  "version": "0.3.0",
-  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. Opt-in v0.3.0 artwork, breakdown, Digital Link and offline contracts.",
+  "version": "0.4.0",
+  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. v0.4.0 adds G0 3-tier compatibility gate, error-code catalogue, strict duplicate-key JSON, cascade attempt trace, fault hooks, prescribed 4-column benchmarks, and explain/schema/patch CLI.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -20,6 +20,11 @@
     "test": "node --test test/*.test.mjs",
     "build:browser": "node lib/browser/build-bundle.mjs",
     "check:browser": "node lib/browser/build-bundle.mjs --check",
+    "gen:error-codes": "node scripts/gen-error-codes.mjs --write",
+    "check:error-codes": "node scripts/gen-error-codes.mjs --check",
+    "check:manifest": "node scripts/check-test-manifest.mjs run",
+    "check:g0": "node scripts/g0-compat.mjs check",
+    "bench:quick": "node scripts/bench-runner.mjs run --all --quick",
     "parity": "node scripts/check-doc-parity.mjs",
     "bqa": "node scripts/barcode-bqa.mjs",
     "benchmark": "node scripts/benchmark-labels.mjs",
@@ -27,7 +32,7 @@
     "verify:camera": "node scripts/verify-camera.mjs",
     "verify:digital-link": "node scripts/check-digital-link-oracle.mjs",
     "verify:breakdown": "node scripts/bench-breakdown.mjs --check",
-    "verify": "npm run check:browser && npm run parity && npm test && npm run verify:labels && npm run verify:camera && npm run verify:digital-link && npm run verify:breakdown && node scripts/benchmark-labels.mjs --check && node scripts/benchmark-labels.mjs --extended --check"
+    "verify": "npm run check:browser && npm run check:error-codes && npm run parity && npm run check:manifest && npm run check:g0 && npm run verify:labels && npm run verify:camera && npm run verify:digital-link && npm run verify:breakdown && npm run bench:quick && node scripts/benchmark-labels.mjs --check && node scripts/benchmark-labels.mjs --extended --check"
   },
   "keywords": [
     "barcode",

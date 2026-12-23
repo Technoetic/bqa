@@ -1,0 +1,42 @@
+{
+  "id": "datamatrix_breakdown",
+  "title": "DataMatrix 90% Synthetic Read-Rate Breakdown Sweep",
+  "description": "Prescribed representative sweep measuring 90% read-rate breakdown distance across synthetic optical/geometric axes. Synthetic stress column only.",
+  "evidenceColumn": "synthetic_stress",
+  "runner": "breakdown_sweep",
+  "inputs": [
+    {
+      "path": "vendor/zxing-reader.mjs",
+      "sha256": "c69e89b9e2a783ea5534e36e1830ef05c6ca3af73fee7cd272cab4ad61299b2c"
+    }
+  ],
+  "params": {
+    "payload": "BQA-DM-036",
+    "symbology": "DATAMATRIX",
+    "printerProfileId": "toshiba-bfv4-ts-300",
+    "labelSpecId": "70x50",
+    "moduleDots": 3,
+    "framesPerPoint": 3,
+    "seed": 42,
+    "axes": ["modulePx", "rotationDeg", "noiseSigma", "contrast", "inverted"],
+    "quickAxes": ["modulePx", "inverted"],
+    "quickFramesPerPoint": 2,
+    "valueOverrides": {
+      "modulePx": [3, 2, 1.5, 1],
+      "rotationDeg": [0, 15, 30, 45],
+      "noiseSigma": [0, 16, 32, 48],
+      "contrast": [1, 0.5, 0.25, 0.1],
+      "inverted": [0, 1]
+    }
+  },
+  "acceptance": {
+    "maxMisreads": 0,
+    "floors": {
+      "modulePx": { "direction": "max", "limit": 1.5 },
+      "rotationDeg": { "direction": "min", "limit": 30 },
+      "noiseSigma": { "direction": "min", "limit": 32 },
+      "contrast": { "direction": "max", "limit": 0.25 },
+      "inverted": { "direction": "min", "limit": 1 }
+    }
+  }
+}

@@ -82,6 +82,20 @@ The v0.3.0 additions are opt-in and leave the 0.2.1 baseline above unchanged (13
 
 The generation ladder returned by `generationLadder()` pins the same synthetic table shown above plus the 0.2.1 row (oracle cross-check added; benchmark fixture unchanged). It is a structured view only and does not change any benchmark floor.
 
+## v0.4.0 verification architecture and compatibility gates
+
+- **G0 3-Tier Compatibility Gate** (`scripts/g0-compat.mjs`, `test/compat/{corpus,masks,baseline}.json`):
+  - **Tier A** verifies CLI outputs and an 8-case refusal corpus (`FRACTIONAL_MODULE_DOTS_BLOCKED`, `NO_INTEGER_DOT_CANDIDATE_FOR_PRINTER_AND_SST`, `GS1_VAR_LEN_ERROR:10`, `GS1_CHECK_DIGIT_ERROR:01`, `DL_CREDENTIALS_NOT_ALLOWED`, `profile.unknown_preset`, `json.duplicate_key`, `fault.unknown_hook`).
+  - **Tier B** executes each artifact-producing command twice in temporary directories with different path lengths and fails closed with `compat.non_reproducible` if any unmasked SVG/PNG/TPCL/ZPL byte or stdout digest differs.
+  - **Tier C** checks cross-platform structural equality (strict booleans, strings, object key order, array lengths, integers) with bounded float tolerances.
+  - `test/compat/masks.json` is monotonically shrinking: only `timing` / `run_identity` leaves may be masked, physics/approval/digest keys are forbidden, and expanding the mask list fails with `compat.mask_expansion_forbidden` unless `--allow-new-masks` is passed explicitly.
+- **Prescribed 4-Column Benchmark Harness** (`scripts/bench-runner.mjs`, `benchmarks/cases/*.json`):
+  - Pins every input fixture/reader file by SHA-256 before execution (`compat.baseline_mismatch` on drift).
+  - Separates evidence into four non-substitutable columns: `self_consistency`, `synthetic_stress`, `cross_code`, and `field_instrument` (which remains `UNMEASURED` unless populated by calibrated physical ISO/IEC 15426-1/-2 verifier records).
+  - Reduced `--quick` runs always stamp `status: "SMOKE"` (never `"PASS"`).
+- **Anti-Silent-Skip CI Test Manifest** (`scripts/check-test-manifest.mjs`, `test/manifest.json`): every `test/*.test.mjs` file must be declared in `required` or `excluded` (with a written reason), and any TAP `# SKIP` or `# TODO` during `npm run check:manifest` fails closed with `coverage_lost`.
+- **Single-Source Error Catalogue, Cascade Trace & Fault Hooks** (`test/v040-*.test.mjs`, [error-codes.md](reference/error-codes.md)): enforces strict duplicate-key JSON rejection (`json.duplicate_key`), opt-in `recordAttempts` attempt tracing with non-refusal `info` findings, fail-closed `BQA_TEST_FAULT` validation, and `test/process-and-license-rule.test.mjs` isomorphic/license isolation.
+
 ## What to test on an actual line
 
 1. Print current and proposed labels on the same printer, resolution, media, ribbon, speed and darkness. Include the longest allowed strings and neighboring labels. Randomize the order. Use a test operation namespace and no production transactions.

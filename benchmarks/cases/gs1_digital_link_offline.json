@@ -1,0 +1,22 @@
+{
+  "id": "gs1_digital_link_offline",
+  "title": "GS1 Digital Link Offline Cross-Code Oracle Replay",
+  "description": "Replays all 24 pinned offline GS1 Digital Link URI vectors (path + compressed query + refusal cases) with zero network or resolver calls.",
+  "evidenceColumn": "cross_code",
+  "runner": "digital_link_offline",
+  "inputs": [
+    {
+      "path": "test/fixtures/gs1-digital-link/cases.json",
+      "sha256": "daed889e5b2cc677884eaef62ff76792334e5890d9747173dae2e5c60ad18d92"
+    }
+  ],
+  "params": {
+    "fixturePath": "test/fixtures/gs1-digital-link/cases.json",
+    "quickLimit": 8
+  },
+  "acceptance": {
+    "minVerifiedVerdicts": 24,
+    "maxFailures": 0,
+    "maxNetworkCalls": 0
+  }
+}

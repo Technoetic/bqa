@@ -1,0 +1,30 @@
+{
+  "id": "roundtrip_self_consistency",
+  "title": "8-Symbology Integer-Dot Round-Trip Self-Consistency Matrix",
+  "description": "Prescribed deterministic encode -> 1-bit bitmap -> dual-decoder + pinned offline reader round-trip across all 8 supported industrial symbologies.",
+  "evidenceColumn": "self_consistency",
+  "runner": "roundtrip_matrix",
+  "inputs": [
+    {
+      "path": "vendor/zxing-reader.mjs",
+      "sha256": "c69e89b9e2a783ea5534e36e1830ef05c6ca3af73fee7cd272cab4ad61299b2c"
+    }
+  ],
+  "params": {
+    "cases": [
+      { "symbology": "CODE128", "payload": "MES20261221", "moduleDots": 3, "labelSpecId": "70x30" },
+      { "symbology": "GS1_128", "payload": "010950600013435210LOT26\u001d17271231", "moduleDots": 2, "labelSpecId": "A6" },
+      { "symbology": "CODE39", "payload": "LOT-2026", "moduleDots": 3, "labelSpecId": "A6", "code39Mod43": true },
+      { "symbology": "ITF14", "payload": "09506000134352", "moduleDots": 3, "labelSpecId": "A6" },
+      { "symbology": "EAN13", "payload": "4006381333931", "moduleDots": 3, "labelSpecId": "70x50" },
+      { "symbology": "QR", "payload": "MES-QR-2026-KR-조립", "moduleDots": 3, "labelSpecId": "70x50", "qrEcc": "M" },
+      { "symbology": "DATAMATRIX", "payload": "PART_2026_DM01", "moduleDots": 3, "labelSpecId": "70x50" },
+      { "symbology": "GS1_DATAMATRIX", "payload": "010950600013435210LOT26", "moduleDots": 5, "printerProfileId": "toshiba-bfv4-ts-300", "sstPresetId": "gs1-sst4-2d-mro", "labelSpecId": "70x50" }
+    ],
+    "quickLimit": 3
+  },
+  "acceptance": {
+    "minApprovedRate": 1.0,
+    "maxMisreads": 0
+  }
+}

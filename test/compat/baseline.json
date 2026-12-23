@@ -1,0 +1,539 @@
+{
+  "schemaVersion": 1,
+  "engineVersionAtRecord": "<BQA_ENGINE_VERSION>",
+  "allowedMaskKeys": [
+    "elapsedMs"
+  ],
+  "usedMaskKeys": [],
+  "cases": {
+    "tiera_dl_parse_valid": {
+      "tier": "A",
+      "status": 0,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "0a88ad12fff1f0ff61e2642cf6803664eb6dc0d59d964e951ecd5fc89213dac7",
+      "snapshot": "{\n  \"byAi\": {\n    \"10\": \"LOT26\",\n    \"01\": \"09506000134352\"\n  },\n  \"canonicalElementString\": \"010950600013435210LOT26\",\n  \"fields\": [\n    {\n      \"ai\": \"01\",\n      \"predefined\": true,\n      \"value\": \"09506000134352\"\n    },\n    {\n      \"ai\": \"10\",\n      \"predefined\": false,\n      \"value\": \"LOT26\"\n    }\n  ],\n  \"format\": \"digital-link\",\n  \"gtin\": \"09506000134352\",\n  \"itemCode\": \"09506000134352\",\n  \"lotId\": \"LOT26\",\n  \"offlineFirst\": true,\n  \"ok\": true,\n  \"orderNo\": null,\n  \"primaryKey\": \"01\",\n  \"resolverCalled\": false,\n  \"serialNo\": null\n}\n"
+    },
+    "tiera_explain_text": {
+      "tier": "A",
+      "status": 0,
+      "stream": "stdout",
+      "format": "text",
+      "sha256": "7845f4ff64d693fb969912cc474eb320b3a79308c2db9ac65f57ad1ce1e53559",
+      "snapshot": "BarcodeQA Explain (v<BQA_ENGINE_VERSION>)\n  [written]  payload              = MES20261221\n  [default]  symbology            = CODE128\n  [written]  printerProfileId     = toshiba-bfv4-ts-300\n  [default]  labelSpecId          = 70x30\n  [default]  labelSpec.widthMm    = 70\n  [default]  labelSpec.heightMm   = 30\n  [default]  labelSpec.marginMm   = 2\n  [default]  sstPresetId          = mes-internal-1d\n  [written]  moduleDots           = 4\n  [default]  barHeightMm          = 12.7\n  [default]  bwrDots              = 0\n  [default]  qrEcc                = M\n  [default]  code39Mod43          = true\n  [default]  requireGs1           = false\n  [default]  requiredAis          = []\n  [default]  payloadFormat        = auto\n  [default]  runDegradations      = false\n  [default]  maxNoReads           = null\nDerived:\n  dotsPerMm=11.8, usable=66x26 mm, X=0.339 mm, candidates=[3dot/0.2542mm, 4dot/0.339mm, 5dot/0.4237mm, 6dot/0.5085mm, 7dot/0.5932mm]\n"
+    },
+    "tiera_gs1_valid": {
+      "tier": "A",
+      "status": 0,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "27e3f4210b0bd2a444420556a035e518bd383d7edc8da7d48d5c708acaac6e5f",
+      "snapshot": "{\n  \"aimId\": null,\n  \"byAi\": {\n    \"10\": \"LOT26\",\n    \"17\": \"271231\",\n    \"01\": \"09506000134352\"\n  },\n  \"fields\": [\n    {\n      \"ai\": \"01\",\n      \"predefined\": true,\n      \"value\": \"09506000134352\"\n    },\n    {\n      \"ai\": \"10\",\n      \"predefined\": false,\n      \"value\": \"LOT26\"\n    },\n    {\n      \"ai\": \"17\",\n      \"predefined\": true,\n      \"value\": \"271231\"\n    }\n  ],\n  \"gtin\": \"09506000134352\",\n  \"itemCode\": \"09506000134352\",\n  \"kind\": \"GS1\",\n  \"lotId\": \"LOT26\",\n  \"ok\": true,\n  \"orderNo\": null,\n  \"raw\": \"010950600013435210LOT26\\u001d17271231\",\n  \"rawHex\": \"3031303935303630303031333433353231304c4f5432361d3137323731323331\",\n  \"serialNo\": null\n}\n"
+    },
+    "tiera_lcl_default": {
+      "tier": "A",
+      "status": 0,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "dc3d0b44c85679e30210ec12df5f24e346dd8c1089424a5928d816204c8a159c",
+      "snapshot": "{\n  \"alpha\": 0.05,\n  \"minSamples\": {\n    \"c0\": 2995,\n    \"c1\": 4742,\n    \"c2\": 6294\n  },\n  \"targetRate\": 0.999\n}\n"
+    },
+    "tiera_profiles_json": {
+      "tier": "A",
+      "status": 0,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "71b190d88cfe7df528d14ba8021f2f586715f7ba3cf083cf2729d3bc47f8bd2d",
+      "snapshot": "{\n  \"labels\": [\n    {\n      \"heightMm\": 30,\n      \"id\": \"70x30\",\n      \"marginMm\": 2,\n      \"widthMm\": 70\n    },\n    {\n      \"heightMm\": 40,\n      \"id\": \"70x40\",\n      \"marginMm\": 2,\n      \"widthMm\": 70\n    },\n    {\n      \"heightMm\": 50,\n      \"id\": \"70x50\",\n      \"marginMm\": 2,\n      \"widthMm\": 70\n    },\n    {\n      \"heightMm\": 148,\n      \"id\": \"A6\",\n      \"marginMm\": 2,\n      \"widthMm\": 105\n    }\n  ],\n  \"printers\": [\n    {\n      \"dotsPerMm\": 8,\n      \"id\": \"toshiba-bfv4-gs-203\",\n      \"maxPrintWidthMm\": 108,\n      \"model\": \"TOSHIBA B-FV4 GS (203 dpi)\",\n      \"nativeLanguage\": \"TPCL\",\n      \"nominalDpi\": 203,\n      \"notes\": \"8.0 dots/mm (0.1250 mm/dot). Has 0 integer dot candidates for GS1 SST 4 (0.380-0.495 mm).\",\n      \"supportedLanguages\": [\n        \"TPCL\",\n        \"BCI\",\n        \"ZPL2\",\n        \"EPL2\",\n        \"DPL\",\n        \"IPL\"\n      ],\n      \"unsupportedLanguages\": [\n        \"TSPL\"\n      ],\n      \"version\": \"1.0.0\"\n    },\n    {\n      \"dotsPerMm\": 11.8,\n      \"id\": \"toshiba-bfv4-ts-300\",\n      \"maxPrintWidthMm\": 105.7,\n      \"model\": \"TOSHIBA B-FV4 TS (300 dpi)\",\n      \"nativeLanguage\": \"TPCL\",\n      \"nominalDpi\": 300,\n      \"notes\": \"11.8 dots/mm (0.0847 mm/dot). 5 dots (0.4237 mm) satisfies GS1 SST 4 (0.380-0.495 mm).\",\n      \"supportedLanguages\": [\n        \"TPCL\",\n        \"BCI\",\n        \"ZPL2\",\n        \"EPL2\",\n        \"DPL\",\n        \"IPL\"\n      ],\n      \"unsupportedLanguages\": [\n        \"TSPL\"\n      ],\n      \"version\": \"1.0.0\"\n    },\n    {\n      \"dotsPerMm\": 12,\n      \"id\": \"gs1-ref-300-12dpmm\",\n      \"maxPrintWidthMm\": 104,\n      \"model\": \"GS1 Reference 300 dpi (12.0 dpmm)\",\n      \"nativeLanguage\": \"ZPL2\",\n      \"nominalDpi\": 304.8,\n      \"notes\": \"12.0 dots/mm (0.0833 mm/dot). Differs ~1.7% in physical width from 11.8 dpmm.\",\n      \"supportedLanguages\": [\n        \"ZPL2\",\n        \"TPCL\"\n      ],\n      \"unsupportedLanguages\": [],\n      \"version\": \"1.0.0\"\n    },\n    {\n      \"dotsPerMm\": 24,\n      \"id\": \"industrial-600-24dpmm\",\n      \"maxPrintWidthMm\": 104,\n      \"model\": \"Industrial 600 dpi Class (24.0 dpmm)\",\n      \"nativeLanguage\": \"ZPL2\",\n      \"nominalDpi\": 609.6,\n      \"notes\": \"24.0 dots/mm (0.0417 mm/dot). Supports fine 2D and safe <=20% software BWR when verified.\",\n      \"supportedLanguages\": [\n        \"ZPL2\",\n        \"TPCL\"\n      ],\n      \"unsupportedLanguages\": [],\n      \"version\": \"1.0.0\"\n    }\n  ],\n  \"sampleCapacities\": {\n    \"bfv4_203_60mm_2dot\": {\n      \"dotsPerMm\": 8,\n      \"maxDataCodewords\": 16,\n      \"maxModules\": 240,\n      \"maxSetBChars\": 16,\n      \"maxSetCDigits\": 32,\n      \"moduleDots\": 2,\n      \"overheadModules\": 55,\n      \"usableWidthMm\": 60,\n      \"xMm\": 0.25\n    },\n    \"bfv4_203_66mm_3dot\": {\n      \"dotsPerMm\": 8,\n      \"maxDataCodewords\": 11,\n      \"maxModules\": 176,\n      \"maxSetBChars\": 11,\n      \"maxSetCDigits\": 22,\n      \"moduleDots\": 3,\n      \"overheadModules\": 55,\n      \"usableWidthMm\": 66,\n      \"xMm\": 0.375\n    },\n    \"sst4_11_8dpmm_candidates\": [\n      {\n        \"moduleDots\": 5,\n        \"oneDotSensitivityPct\": 20,\n        \"safeSoftwareBwrMaxDots\": 1,\n        \"xMm\": 0.4237\n      }\n    ],\n    \"sst4_8dpmm_candidates\": []\n  },\n  \"sstPresets\": [\n    {\n      \"applicationTable\": null,\n      \"gs1Release\": \"26.0\",\n      \"id\": \"mes-internal-1d\",\n      \"maxXmm\": 0.625,\n      \"minBarHmm\": 12.7,\n      \"minXmm\": 0.25,\n      \"name\": \"MES Internal 1D Process Label (Code 128 / GS1-128 / Code 39 / ITF-14)\",\n      \"quietModules\": 10,\n      \"symbologies\": [\n        \"CODE128\",\n        \"GS1_128\",\n        \"CODE39\",\n        \"ITF14\"\n      ],\n      \"targetIsoGrade\": 2.5,\n      \"targetXmm\": 0.375\n    },\n    {\n      \"applicationTable\": 1,\n      \"gs1Release\": \"26.0\",\n      \"id\": \"gs1-sst1-pos-ean13\",\n      \"maxXmm\": 0.66,\n      \"minBarHmm\": 18.28,\n      \"minXmm\": 0.264,\n      \"name\": \"GS1 SST 1 — Retail POS (EAN-13)\",\n      \"quietLeftModules\": 11,\n      \"quietModules\": 11,\n      \"quietRightModules\": 7,\n      \"symbologies\": [\n        \"EAN13\"\n      ],\n      \"targetIsoGrade\": 1.5,\n      \"targetXmm\": 0.33\n    },\n    {\n      \"applicationTable\": 2,\n      \"gs1Release\": \"26.0\",\n      \"id\": \"gs1-sst2-general-distribution\",\n      \"maxXmm\": 1.016,\n      \"minBarHmm\": 31.75,\n      \"minXmm\": 0.495,\n      \"name\": \"GS1 SST 2 — General Distribution (GS1-128 / ITF-14)\",\n      \"quietModules\": 10,\n      \"symbologies\": [\n        \"GS1_128\",\n        \"ITF14\"\n      ],\n      \"targetIsoGrade\": 1.5,\n      \"targetXmm\": 0.495\n    },\n    {\n      \"applicationTable\": 4,\n      \"gs1Release\": \"26.0\",\n      \"id\": \"gs1-sst4-2d-mro\",\n      \"maxXmm\": 0.495,\n      \"minBarHmm\": 0,\n      \"minXmm\": 0.38,\n      \"name\": \"GS1 SST 4 — Direct/MRO 2D (GS1 DataMatrix / GS1 QR)\",\n      \"quietModules\": 1,\n      \"symbologies\": [\n        \"GS1_DATAMATRIX\",\n        \"DATAMATRIX\",\n        \"QR\"\n      ],\n      \"targetIsoGrade\": 1.5,\n      \"targetXmm\": 0.424\n    },\n    {\n      \"applicationTable\": 5,\n      \"gs1Release\": \"26.0\",\n      \"id\": \"gs1-sst5-logistics-128\",\n      \"maxXmm\": 0.94,\n      \"minBarHmm\": 31.75,\n      \"minXmm\": 0.495,\n      \"name\": \"GS1 SST 5 — Logistics Unit (GS1-128)\",\n      \"quietModules\": 10,\n      \"symbologies\": [\n        \"GS1_128\"\n      ],\n      \"targetIsoGrade\": 1.5,\n      \"targetXmm\": 0.495\n    },\n    {\n      \"applicationTable\": null,\n      \"gs1Release\": \"26.0\",\n      \"id\": \"mes-internal-2d-dm\",\n      \"maxXmm\": 0.625,\n      \"minBarHmm\": 0,\n      \"minXmm\": 0.25,\n      \"name\": \"MES Internal 2D Component Label (Data Matrix ECC200)\",\n      \"quietModules\": 1,\n      \"symbologies\": [\n        \"DATAMATRIX\",\n        \"GS1_DATAMATRIX\"\n      ],\n      \"targetIsoGrade\": 2.5,\n      \"targetXmm\": 0.375\n    },\n    {\n      \"applicationTable\": null,\n      \"gs1Release\": \"26.0\",\n      \"id\": \"mes-internal-2d-qr\",\n      \"maxXmm\": 0.625,\n      \"minBarHmm\": 0,\n      \"minXmm\": 0.25,\n      \"name\": \"MES Internal 2D Label (QR Code)\",\n      \"quietModules\": 4,\n      \"symbologies\": [\n        \"QR\"\n      ],\n      \"targetIsoGrade\": 2.5,\n      \"targetXmm\": 0.375\n    }\n  ],\n  \"version\": \"<BQA_ENGINE_VERSION>\"\n}\n"
+    },
+    "tiera_refuse_dl_credentials": {
+      "tier": "A",
+      "status": 2,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "05b9b26250c04c703fc7181fd143d8dd652f01fd94473db3a2fe59dec2ec5092",
+      "snapshot": "{\n  \"code\": \"DL_CREDENTIALS_NOT_ALLOWED\",\n  \"offlineFirst\": true,\n  \"ok\": false,\n  \"resolverCalled\": false\n}\n"
+    },
+    "tiera_refuse_duplicate_json_key": {
+      "tier": "A",
+      "status": 1,
+      "stream": "stderr",
+      "format": "json",
+      "sha256": "d4318814e16a802398c30e5d7d3d14a97363e3c32dbdb775436bf5fba9bf1280",
+      "snapshot": "{\n  \"code\": \"json.duplicate_key\",\n  \"details\": {\n    \"key\": \"payload\"\n  },\n  \"error\": \"DUPLICATE_JSON_KEY\",\n  \"hint\": \"Remove duplicate object keys; standard JSON.parse would silently keep only the last value.\",\n  \"ok\": false,\n  \"where\": \"/payload\"\n}\n"
+    },
+    "tiera_refuse_fractional_dots": {
+      "tier": "A",
+      "status": 2,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "db8b30352055ef5c6450355fe907e070b40981dac8fdebbb12b4d926414060b5",
+      "snapshot": "{\n  \"approved\": false,\n  \"decoderVersions\": [],\n  \"dotCandidates\": [\n    {\n      \"moduleDots\": 2,\n      \"oneDotSensitivityPct\": 50,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.25\n    },\n    {\n      \"moduleDots\": 3,\n      \"oneDotSensitivityPct\": 33.3,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.375\n    },\n    {\n      \"moduleDots\": 4,\n      \"oneDotSensitivityPct\": 25,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.5\n    },\n    {\n      \"moduleDots\": 5,\n      \"oneDotSensitivityPct\": 20,\n      \"safeSoftwareBwrMaxDots\": 1,\n      \"xMm\": 0.625\n    }\n  ],\n  \"encoderVersion\": \"mes-barcode-bqa@<BQA_ENGINE_VERSION>\",\n  \"profileVersion\": \"toshiba-bfv4-gs-203@1.0.0\",\n  \"reasonCodes\": [\n    \"FRACTIONAL_MODULE_DOTS_BLOCKED\"\n  ],\n  \"recommendedFallback\": null,\n  \"sstPresetId\": \"mes-internal-1d\"\n}\n"
+    },
+    "tiera_refuse_gs1_bad_check_digit": {
+      "tier": "A",
+      "status": 2,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "83e5f4490f6c91d9afccd6f4772430a3086cb8e3278ee57709dd17fdb7d324a3",
+      "snapshot": "{\n  \"code\": \"GS1_CHECK_DIGIT_ERROR:01\",\n  \"kind\": \"GS1_ERROR\",\n  \"ok\": false,\n  \"raw\": \"]C10109506000134359\",\n  \"rawHex\": \"5d433130313039353036303030313334333539\"\n}\n"
+    },
+    "tiera_refuse_gs1_missing_sep": {
+      "tier": "A",
+      "status": 2,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "140b00e798119eedea27985d3b0fa70a8bc9a86150151c785364548e81443c04",
+      "snapshot": "{\n  \"approved\": false,\n  \"decoderVersions\": [],\n  \"dotCandidates\": [\n    {\n      \"moduleDots\": 2,\n      \"oneDotSensitivityPct\": 50,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.25\n    },\n    {\n      \"moduleDots\": 3,\n      \"oneDotSensitivityPct\": 33.3,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.375\n    },\n    {\n      \"moduleDots\": 4,\n      \"oneDotSensitivityPct\": 25,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.5\n    },\n    {\n      \"moduleDots\": 5,\n      \"oneDotSensitivityPct\": 20,\n      \"safeSoftwareBwrMaxDots\": 1,\n      \"xMm\": 0.625\n    }\n  ],\n  \"encoderVersion\": \"mes-barcode-bqa@<BQA_ENGINE_VERSION>\",\n  \"profileVersion\": \"toshiba-bfv4-gs-203@1.0.0\",\n  \"reasonCodes\": [\n    \"GS1_VAR_LEN_ERROR:10\"\n  ],\n  \"recommendedFallback\": null,\n  \"sstPresetId\": \"mes-internal-1d\"\n}\n"
+    },
+    "tiera_refuse_sst4_203dpi": {
+      "tier": "A",
+      "status": 2,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "c2fd5002ba750eae2a8cf29b2cf8b6e0c0d203fb533ec0f498e1bcb5ec9624fb",
+      "snapshot": "{\n  \"approved\": false,\n  \"decoderVersions\": [],\n  \"dotCandidates\": [],\n  \"encoderVersion\": \"mes-barcode-bqa@<BQA_ENGINE_VERSION>\",\n  \"profileVersion\": \"toshiba-bfv4-gs-203@1.0.0\",\n  \"reasonCodes\": [\n    \"NO_INTEGER_DOT_CANDIDATE_FOR_PRINTER_AND_SST\"\n  ],\n  \"recommendedFallback\": {\n    \"action\": \"ROUTE_TO_300DPI_PRINTER\",\n    \"moduleDots\": 5,\n    \"printerProfileId\": \"toshiba-bfv4-ts-300\",\n    \"symbology\": \"GS1_DATAMATRIX\",\n    \"xMm\": 0.4237\n  },\n  \"sstPresetId\": \"gs1-sst4-2d-mro\"\n}\n"
+    },
+    "tiera_refuse_unknown_fault_hook": {
+      "tier": "A",
+      "status": 1,
+      "stream": "stderr",
+      "format": "json",
+      "sha256": "1cd0eb769f0d8c091fe3dea6893b3e2b5b0493fc185fdd284feff6f4e43b9f5c",
+      "snapshot": "{\n  \"code\": \"fault.unknown_hook\",\n  \"details\": {\n    \"allowed\": [\n      \"wasm_unavailable\",\n      \"tier3_timeout\",\n      \"binarization_conflict\",\n      \"ambiguous_multi_barcode\",\n      \"decode_error\"\n    ],\n    \"received\": \"bogus_hook\"\n  },\n  \"error\": \"UNKNOWN_FAULT_HOOK:bogus_hook\",\n  \"hint\": \"Use one of the documented BQA_TEST_FAULT hook names or unset the variable.\",\n  \"ok\": false,\n  \"where\": \"/faultHook\"\n}\n"
+    },
+    "tiera_refuse_unknown_printer": {
+      "tier": "A",
+      "status": 1,
+      "stream": "stderr",
+      "format": "json",
+      "sha256": "5d2bde40607f3e9f6b0c8269cdcdd1153269ccb8c5e0b20af7d747bda953be30",
+      "snapshot": "{\n  \"code\": \"profile.unknown_preset\",\n  \"error\": \"UNKNOWN_PRINTER_PROFILE:ghost-999\",\n  \"hint\": \"Run `barcode-bqa profiles` to list valid printerProfileId, labelSpecId, and sstPresetId identifiers.\",\n  \"ok\": false,\n  \"where\": \"/printerProfileId\"\n}\n"
+    },
+    "tiera_validate_code128": {
+      "tier": "A",
+      "status": 0,
+      "stream": "stdout",
+      "format": "json",
+      "sha256": "c14442243dc04923771020494a76d44fd16f1f4efc880d0484d21e2d39026e9d",
+      "snapshot": "{\n  \"approved\": true,\n  \"artifact\": {\n    \"barHeightDots\": 102,\n    \"bitmapHeightMm\": 13.5,\n    \"bwrDots\": 0,\n    \"code39Mod43\": null,\n    \"dataCodewordCount\": 8,\n    \"dotsPerMm\": 8,\n    \"ecc\": null,\n    \"expectedRawHex\": \"4d45533230323631323231\",\n    \"format\": \"DOTMAP_1BIT\",\n    \"heightDots\": 108,\n    \"heightMm\": 15.75,\n    \"hriText\": \"MES20261221\",\n    \"labelHeightMm\": 30,\n    \"labelWidthMm\": 70,\n    \"marginMm\": 2,\n    \"moduleDots\": 3,\n    \"parsedGs1Fields\": null,\n    \"pngDataUrl\": null,\n    \"printerProfileId\": \"toshiba-bfv4-gs-203\",\n    \"quietLeftDots\": 30,\n    \"quietLeftMm\": 3.75,\n    \"quietRightMm\": 3.75,\n    \"quietVerticalDots\": 3,\n    \"requireSymbology\": false,\n    \"sha256\": \"4245e8a3cac08908dcfc12f6d9f2ea2c6411922be84f4bebe9d95030d8ad9206\",\n    \"svg\": \"[SVG 0 bytes]\",\n    \"svgHeightMm\": null,\n    \"symbology\": \"CODE128\",\n    \"version\": null,\n    \"widthDots\": 429,\n    \"widthMm\": 53.625,\n    \"xMm\": 0.375\n  },\n  \"decoderVersions\": [\n    \"t-distance\",\n    \"naive\",\n    \"zxing-cpp-wasm\"\n  ],\n  \"dotCandidates\": [\n    {\n      \"moduleDots\": 2,\n      \"oneDotSensitivityPct\": 50,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.25\n    },\n    {\n      \"moduleDots\": 3,\n      \"oneDotSensitivityPct\": 33.3,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.375\n    },\n    {\n      \"moduleDots\": 4,\n      \"oneDotSensitivityPct\": 25,\n      \"safeSoftwareBwrMaxDots\": 0,\n      \"xMm\": 0.5\n    },\n    {\n      \"moduleDots\": 5,\n      \"oneDotSensitivityPct\": 20,\n      \"safeSoftwareBwrMaxDots\": 1,\n      \"xMm\": 0.625\n    }\n  ],\n  \"encoderVersion\": \"mes-barcode-bqa@<BQA_ENGINE_VERSION>\",\n  \"profileVersion\": \"toshiba-bfv4-gs-203@1.0.0\",\n  \"reasonCodes\": [],\n  \"sstPresetId\": \"mes-internal-1d\"\n}\n"
+    },
+    "tierb_approve_code128_svg_png": {
+      "tier": "B",
+      "status": 0,
+      "format": "json",
+      "stdoutSha256": "7259bfb1e3af020d925664bf3170b8dfcd351741aa22d3484e17dbd190b55eba",
+      "artifacts": {
+        "label.svg": {
+          "bytes": 1886,
+          "sha256": "b4cdf9b34493741e8a3fb54d21d38a6b7b00236608f6ddd00ac07ad4c898640a"
+        },
+        "label.png": {
+          "bytes": 6029,
+          "sha256": "02de28fa4efda1b14a84c541353d9e33abf5ffc8eeabf092a2f3651394ae8989"
+        }
+      }
+    },
+    "tierb_approve_gs1_dm_svg_png": {
+      "tier": "B",
+      "status": 0,
+      "format": "json",
+      "stdoutSha256": "b88475d85dab4901549fd23dab911e3d2b0f74d1dace877e12ce5e4b125926aa",
+      "artifacts": {
+        "dm.svg": {
+          "bytes": 4199,
+          "sha256": "2b39d1b3c58fe164124301c9ac8d3472750dbb1ef6242b3f029a06e46176cb44"
+        },
+        "dm.png": {
+          "bytes": 1489,
+          "sha256": "f5892f4f26efcc5a49f850e686f03afc64d21a8f6a054c6c8813e1bd2c2da7b5"
+        }
+      }
+    },
+    "tierb_tpcl_packet": {
+      "tier": "B",
+      "status": 0,
+      "format": "raw",
+      "stdoutSha256": "19fe6889218c3c0d81bf861fda9b8a4ae79c2dcf0573e25d85fff6afb3f17ea7",
+      "artifacts": {}
+    },
+    "tierb_zpl_packet": {
+      "tier": "B",
+      "status": 0,
+      "format": "raw",
+      "stdoutSha256": "24fdfdcd5b77b0d0a2da9e2b480ed11f500c4ecbf4359100ecdbe33c330c1098",
+      "artifacts": {}
+    },
+    "tierc_artwork_code128": {
+      "tier": "C",
+      "status": 0,
+      "absTol": 0.000001,
+      "relTol": 0.0001,
+      "data": {
+        "source": {
+          "type": "approved-artifact",
+          "width": 429,
+          "height": 108,
+          "sha256": "4245e8a3cac08908dcfc12f6d9f2ea2c6411922be84f4bebe9d95030d8ad9206"
+        },
+        "predicted": true,
+        "isCertification": false,
+        "model": "srgb-r-channel-approx-660nm",
+        "wavelengthNm": 660,
+        "contrast": {
+          "model": "srgb-r-channel-approx-660nm",
+          "wavelengthNm": 660,
+          "inkReflectance": 0,
+          "paperReflectance": 1,
+          "symbolContrast": 1,
+          "symbolContrastPct": 100,
+          "printContrastRatio": 1,
+          "minContrastRequired": 0.2,
+          "passesMinContrast": true,
+          "notice": "Approximate R-channel reflectance; actual spectral response requires a calibrated 660 nm verifier."
+        },
+        "geometry": {
+          "bboxPx": {
+            "x0": 30,
+            "y0": 3,
+            "x1": 398,
+            "y1": 104,
+            "widthPx": 369,
+            "heightPx": 102
+          },
+          "modulePx": 3,
+          "moduleSource": "provided",
+          "xSizeMm": 0.375,
+          "barHeightPx": 102,
+          "barHeightMm": 12.75,
+          "quietZone": {
+            "leftModules": 10,
+            "rightModules": 10,
+            "topModules": 1,
+            "bottomModules": 1,
+            "leftMm": 3.75,
+            "rightMm": 3.75,
+            "requiredModules": 10
+          },
+          "margins": {
+            "leftMm": 3.75,
+            "rightMm": 3.75,
+            "topMm": 0.375,
+            "bottomMm": 0.375
+          }
+        },
+        "grade": {
+          "standard": "ISO/IEC 15416:2025",
+          "predicted": true,
+          "isCertification": false,
+          "overallGrade": 4,
+          "letterGrade": "A",
+          "parameters": {
+            "symbolContrast": 1,
+            "edgeContrast": 1,
+            "modulation": 1,
+            "defects": 4,
+            "decodability": 4
+          },
+          "model": "simplified-artwork-heuristic",
+          "notice": "Artwork pre-check only. Predicted values are not an ISO/IEC 15416/15415 grade and cannot replace a calibrated verifier."
+        },
+        "findings": [],
+        "notice": "Artwork pre-check only. Predicted values are not an ISO/IEC 15416/15415 grade and cannot replace a calibrated verifier."
+      }
+    },
+    "tierc_degrade_code128": {
+      "tier": "C",
+      "status": 0,
+      "absTol": 0.000001,
+      "relTol": 0.0001,
+      "data": {
+        "moduleDots": 3,
+        "symbology": "CODE128",
+        "base": {
+          "verdict": "OK",
+          "decoder": "bqa-t-distance-tier1"
+        },
+        "baseCascadeOk": true,
+        "totalCases": 13,
+        "cascadePassed": 12,
+        "noReads": 1,
+        "misreads": 0,
+        "results": [
+          {
+            "id": "1.ink_spread_1px",
+            "label": "Ink Spread (+1px each side)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "2.bar_shrink_1px",
+            "label": "Bar Shrink (-1px each side)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "3.low_density_0.6",
+            "label": "Low Density (60% contrast)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "4.over_density_40",
+            "label": "Over Density (+40 background)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "5.motion_blur_3px",
+            "label": "Horizontal Motion Blur (3px)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "6.noise_amp20",
+            "label": "Sensor Noise (amp=20, s&p=0.2%)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "7.missing_head_dot",
+            "label": "Missing Thermal Head Dot",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "8.partial_occlusion_top",
+            "label": "Partial Occlusion (top scratch)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "9.rotate_4deg",
+            "label": "Rotation Skew (4.0 deg)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "10.perspective_0.06",
+            "label": "Perspective Foreshortening (6%)",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "11.fractional_scale_0.45",
+            "label": "Fractional Rescaling (0.45x)",
+            "verdict": "NO_READ",
+            "code": "NO_READ"
+          },
+          {
+            "id": "12a.glare_top",
+            "label": "Specular Glare Washout",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          },
+          {
+            "id": "12b.quiet_zone_intrusion",
+            "label": "Quiet-Zone Intrusion",
+            "verdict": "OK",
+            "decoder": "bqa-t-distance-tier1"
+          }
+        ]
+      }
+    },
+    "tierc_status_pinned_clock": {
+      "tier": "C",
+      "status": 0,
+      "absTol": 0.000001,
+      "relTol": 0.0001,
+      "data": {
+        "checkedAt": "2026-12-23T00:00:00.000Z",
+        "strict": false,
+        "layers": [
+          {
+            "layer": "embeddedReader",
+            "version": "zxing-wasm 3.1.9",
+            "detail": "commit 2c002980a06a7159f30965837ad8fe91ce060101",
+            "status": "unknown",
+            "ageHours": null,
+            "maxAgeHours": 2160,
+            "source": "bundled",
+            "reason": "NO_HOST_FACT"
+          },
+          {
+            "layer": "gs1Release",
+            "version": "26.0",
+            "detail": "GS1 General Specifications",
+            "status": "unknown",
+            "ageHours": null,
+            "maxAgeHours": 8760,
+            "source": "bundled",
+            "reason": "NO_HOST_FACT"
+          },
+          {
+            "layer": "profileGeneration",
+            "version": "1.0.0",
+            "detail": "printer profiles + SST presets (GS1 26.0)",
+            "status": "unknown",
+            "ageHours": null,
+            "maxAgeHours": 8760,
+            "source": "bundled",
+            "reason": "NO_HOST_FACT"
+          },
+          {
+            "layer": "gs1OracleFixture",
+            "version": "b8c559a796b82f95343aa1769c383ac3debccab4/d8d212a56f1c11d50fdd1a43ed6bb5176f64554e",
+            "detail": "GS1 Barcode Syntax Engine oracle fixture pins",
+            "status": "unknown",
+            "ageHours": null,
+            "maxAgeHours": 8760,
+            "source": "bundled",
+            "reason": "NO_HOST_FACT"
+          },
+          {
+            "layer": "standards",
+            "version": "ISO/IEC 15416:2025, 15415:2024, 29158:2025, 16022:2024, 18004:2024",
+            "detail": "edition references bundled in docs/standards-and-math.md",
+            "status": "unknown",
+            "ageHours": null,
+            "maxAgeHours": 8760,
+            "source": "bundled",
+            "reason": "NO_HOST_FACT"
+          },
+          {
+            "layer": "engineLabel",
+            "version": "<BQA_ENGINE_VERSION>",
+            "detail": "BQA engine and embedded label version",
+            "status": "unknown",
+            "ageHours": null,
+            "maxAgeHours": 2160,
+            "source": "bundled",
+            "reason": "NO_HOST_FACT"
+          }
+        ],
+        "staleLayers": [],
+        "unknownLayers": [
+          "embeddedReader",
+          "gs1Release",
+          "profileGeneration",
+          "gs1OracleFixture",
+          "standards",
+          "engineLabel"
+        ],
+        "gate": {
+          "mode": "warn",
+          "blocked": false
+        },
+        "backend": {
+          "status": "wasm",
+          "wasmAvailable": true,
+          "readerLoaded": null
+        },
+        "generationLadder": {
+          "source": "docs/verification.md",
+          "generations": [
+            {
+              "version": "0.1.0",
+              "standard": {
+                "clean": {
+                  "correct": 30,
+                  "total": 90
+                },
+                "degraded": {
+                  "correct": 326,
+                  "total": 1170
+                }
+              },
+              "extended": null,
+              "notes": "baseline default path (Code 128 focused)"
+            },
+            {
+              "version": "0.2.0",
+              "standard": {
+                "clean": {
+                  "correct": 90,
+                  "total": 90
+                },
+                "degraded": {
+                  "correct": 981,
+                  "total": 1170
+                }
+              },
+              "extended": {
+                "clean": {
+                  "correct": 96,
+                  "total": 96
+                },
+                "degraded": {
+                  "correct": 1091,
+                  "total": 1248
+                }
+              },
+              "notes": "embedded ZXing-C++ verification and recognition cascade"
+            },
+            {
+              "version": "0.2.1",
+              "standard": {
+                "clean": {
+                  "correct": 90,
+                  "total": 90
+                },
+                "degraded": {
+                  "correct": 981,
+                  "total": 1170
+                }
+              },
+              "extended": {
+                "clean": {
+                  "correct": 96,
+                  "total": 96
+                },
+                "degraded": {
+                  "correct": 1091,
+                  "total": 1248
+                }
+              },
+              "notes": "GS1 syntax oracle cross-check: 30 synthetic cases / 60 verdicts; zero runtime dependency unchanged",
+              "oracleCrossCheck": {
+                "cases": 30,
+                "verdicts": 60,
+                "sameDecision": 23,
+                "differences": 7
+              }
+            }
+          ],
+          "pairs": [
+            {
+              "from": "0.1.0",
+              "to": "0.2.0",
+              "bothLoaded": true,
+              "comparable": true,
+              "deltas": {
+                "standardCleanRate": 0.6667,
+                "standardDegradedRate": 0.5598,
+                "standardCleanCorrect": 60,
+                "standardDegradedCorrect": 655
+              }
+            },
+            {
+              "from": "0.2.0",
+              "to": "0.2.1",
+              "bothLoaded": true,
+              "comparable": true,
+              "deltas": {
+                "standardCleanRate": 0,
+                "standardDegradedRate": 0,
+                "extendedDegradedRate": 0,
+                "standardDegradedCorrect": 0
+              },
+              "basis": "oracle cross-check added; benchmark fixture unchanged"
+            }
+          ],
+          "notice": "합성 시험 수치는 현장 첫 판독률이나 인증이 아님"
+        },
+        "networkCalls": 0,
+        "notice": "자동 다운로드·네트워크 갱신 없음. strict:true일 때만 stale/unknown 레이어가 승인을 막음(기본 warn)."
+      }
+    }
+  }
+}

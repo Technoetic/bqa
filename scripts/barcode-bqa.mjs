@@ -17,6 +17,9 @@
  *   degrade   Run all 13 deterministic degradation stress tests on a payload
  *   lcl       Calculate exact Clopper-Pearson one-sided 95% LCL sample sizes or lower bound
  *   profiles  List verified printer profiles, label specs, and GS1 SST presets
+ *   explain   Inspect resolved request parameters with [written]/[default] provenance
+ *   schema    Emit Draft 2020-12 JSON Schema for BQA inputs and contracts
+ *   patch     Apply an atomic RFC 6902 JSON Patch with strict duplicate-key parsing
  *   demo      Generate self-contained offline interactive HTML workbench
  *   serve     Start loopback-only BQA REST HTTP service (requires BQA_SERVER_TOKEN)
  */
@@ -43,6 +46,14 @@ import {
   toGray255,
   clopperPearsonMinSamples,
   clopperPearsonLowerBound,
+  BqaError,
+  parseStrictJson,
+  formatErrorPayload,
+  readActiveFault,
+  explainLabelRequest,
+  renderExplainText,
+  buildBqaJsonSchema,
+  applyAtomicJsonPatch,
 } from "../lib/core/index.mjs";
 import { auditProject, AUDIT_CONTROLS } from "../lib/audit/controls.mjs";
 import { createBqaServer } from "../lib/server/bqa-server.mjs";
@@ -173,6 +184,9 @@ Commands:
              --max-no-reads 0..13 and --raster (printer commands).
   lcl        [--target 0.999] [--max-failures 0] [--trials N --failures F] [--json]
   profiles   [--json]
+  explain    [--in <json-file>] [--payload <str> --printer ... --label ... --sst ... --dots <n>] [--json]
+  schema     [--target all|approval|verifier|decode|benchmark|patch]
+  patch      --in <json-file> --ops <patch-file-or-json> [--out <file> | --in-place] [--validate-approval] [--force] [--json]
   demo       --out <new-html-file>
   serve      [--host 127.0.0.1] [--port 4318]  (reads BQA_SERVER_TOKEN from env)
 `);
@@ -181,6 +195,9 @@ Commands:
 async function main() {
   const { cmd, pos, flags } = parseArgs(process.argv.slice(2));
   const asJson = Boolean(flags.json);
+
+  // Fail closed on any unrecognized BQA_TEST_FAULT value before running commands.
+  readActiveFault();
 
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
     printHelp();
@@ -406,10 +423,129 @@ async function main() {
     const now = typeof flags.now === "string" ? Date.parse(flags.now) : Date.now();
     if (!Number.isFinite(now)) throw new Error("INVALID --now");
     let hostFacts = {};
-    if (typeof flags.facts === "string") hostFacts = JSON.parse(fs.readFileSync(path.resolve(flags.facts), "utf8"));
+    if (typeof flags.facts === "string") {
+      hostFacts = parseStrictJson(fs.readFileSync(path.resolve(flags.facts), "utf8"), { requireObject: true });
+    }
     const report = checkReaderFreshness({ now, hostFacts, strict: Boolean(flags.strict) });
     console.log(JSON.stringify(report, null, 2));
     if (report.gate.blocked) process.exitCode = 2;
+    return;
+  }
+
+  if (cmd === "explain") {
+    let rawReq = {};
+    if (typeof flags.in === "string") {
+      rawReq = parseStrictJson(fs.readFileSync(path.resolve(flags.in), "utf8"), { requireObject: true });
+    } else {
+      const optNum = (key) => {
+        if (flags[key] === undefined) return undefined;
+        if (typeof flags[key] !== "string" || !flags[key].trim() || !Number.isFinite(Number(flags[key]))) {
+          throw new BqaError("input.invalid_option", `Invalid numeric option --${key}`, { where: `/${key}` });
+        }
+        return Number(flags[key]);
+      };
+      if (typeof flags.payload === "string") rawReq.payload = unescapeControl(flags.payload);
+      if (typeof flags.symbology === "string") rawReq.symbology = flags.symbology;
+      if (flags.gs1) {
+        if (!rawReq.symbology || rawReq.symbology === "CODE128") rawReq.symbology = "GS1_128";
+        else if (rawReq.symbology === "DATAMATRIX") rawReq.symbology = "GS1_DATAMATRIX";
+        rawReq.requireGs1 = true;
+      }
+      if (typeof flags.printer === "string") rawReq.printerProfileId = flags.printer;
+      if (typeof flags.label === "string") rawReq.labelSpecId = flags.label;
+      if (flags.width !== undefined || flags.height !== undefined || flags.margin !== undefined) {
+        rawReq.labelSpec = {};
+        if (flags.width !== undefined) rawReq.labelSpec.widthMm = optNum("width");
+        if (flags.height !== undefined) rawReq.labelSpec.heightMm = optNum("height");
+        if (flags.margin !== undefined) rawReq.labelSpec.marginMm = optNum("margin");
+      }
+      if (typeof flags.sst === "string") rawReq.sstPresetId = flags.sst;
+      if (flags.dots !== undefined) rawReq.moduleDots = optNum("dots");
+      if (flags["bar-height"] !== undefined) rawReq.barHeightMm = optNum("bar-height");
+      if (flags.bwr !== undefined) rawReq.bwrDots = optNum("bwr");
+      if (typeof flags.ecc === "string") rawReq.qrEcc = flags.ecc;
+      if (flags["no-mod43"]) rawReq.code39Mod43 = false;
+      if (typeof flags["required-ais"] === "string") {
+        rawReq.requiredAis = flags["required-ais"].split(",").map((s) => s.trim()).filter(Boolean);
+      }
+      if (typeof flags["payload-format"] === "string") rawReq.payloadFormat = flags["payload-format"];
+      if (flags.stress) rawReq.runDegradations = true;
+      if (flags["max-no-reads"] !== undefined) rawReq.maxNoReads = optNum("max-no-reads");
+    }
+    const explained = explainLabelRequest(rawReq);
+    if (asJson) console.log(JSON.stringify(explained, null, 2));
+    else process.stdout.write(renderExplainText(explained));
+    return;
+  }
+
+  if (cmd === "schema") {
+    const target = typeof flags.target === "string" ? flags.target : (pos[0] ?? "all");
+    const schema = buildBqaJsonSchema(target);
+    console.log(JSON.stringify(schema, null, 2));
+    return;
+  }
+
+  if (cmd === "patch") {
+    if (typeof flags.in !== "string" || !flags.in) {
+      throw new BqaError("input.invalid_option", "--in <json-file> is required for patch.", { where: "/in" });
+    }
+    if (typeof flags.ops !== "string" || !flags.ops) {
+      throw new BqaError("input.invalid_option", "--ops <patch-file-or-json> is required for patch.", { where: "/ops" });
+    }
+    const inPath = path.resolve(flags.in);
+    const doc = parseStrictJson(fs.readFileSync(inPath, "utf8"), { requireObject: false });
+    const opsRaw = flags.ops.trim().startsWith("[")
+      ? flags.ops
+      : fs.readFileSync(path.resolve(flags.ops), "utf8");
+    const ops = parseStrictJson(opsRaw, { requireObject: false });
+    const validateApproval = Boolean(flags["validate-approval"]);
+    const patched = applyAtomicJsonPatch(doc, ops, {
+      validator: validateApproval
+        ? (candidate) => {
+            explainLabelRequest(candidate);
+            return { ok: true };
+          }
+        : null,
+    });
+    if (validateApproval && patched.document && typeof patched.document === "object" && typeof patched.document.payload === "string") {
+      const approval = await validateAndApproveLabel({ ...patched.document, renderSvg: false });
+      if (!approval.approved) {
+        throw new BqaError(
+          "patch.operation_failed",
+          `Patched approval request was rejected: ${approval.reasonCodes.join(", ")}`,
+          {
+            where: "/",
+            hint: "Adjust the patch operations so all 6 BarcodeQA approval gates pass; no output was written.",
+            details: { reasonCodes: approval.reasonCodes },
+          },
+        );
+      }
+    }
+    const inPlace = Boolean(flags["in-place"]);
+    const outPath = inPlace ? inPath : (typeof flags.out === "string" ? path.resolve(flags.out) : null);
+    if (outPath) {
+      if (!inPlace && !flags.force && fs.existsSync(outPath)) {
+        throw new BqaError("input.invalid_option", `Output file already exists: ${outPath}`, {
+          where: "/out",
+          hint: "Pass --force to overwrite an existing output path, or use --in-place.",
+        });
+      }
+      const tmpPath = `${outPath}.bqa-tmp-${process.pid}-${Date.now()}`;
+      try {
+        fs.writeFileSync(tmpPath, patched.canonicalJson, { encoding: "utf8", flag: "wx" });
+        fs.renameSync(tmpPath, outPath);
+      } catch (writeErr) {
+        try { fs.unlinkSync(tmpPath); } catch {}
+        throw writeErr;
+      }
+      if (asJson) {
+        console.log(JSON.stringify({ ok: true, appliedOps: patched.appliedOps, outPath, bytes: Buffer.byteLength(patched.canonicalJson, "utf8") }, null, 2));
+      } else {
+        console.log(`Patched ${outPath} (${patched.appliedOps} ops, atomic write).`);
+      }
+      return;
+    }
+    process.stdout.write(patched.canonicalJson);
     return;
   }
 
@@ -473,6 +609,15 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(`ERROR: ${err.message}`);
+  if (process.argv.includes("--json")) {
+    console.error(JSON.stringify(formatErrorPayload(err), null, 2));
+  } else {
+    console.error(`ERROR: ${err.message}`);
+    if (err instanceof BqaError) {
+      if (err.code) console.error(`  code: ${err.code}`);
+      if (err.where) console.error(`  where: ${err.where}`);
+      if (err.hint) console.error(`  hint: ${err.hint}`);
+    }
+  }
   process.exit(1);
 });

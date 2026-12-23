@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  BQA_ENGINE_VERSION,
   buildMatchedControlSample,
   queryMultiLayerStatus,
   detectLayerDisagreement,
@@ -146,7 +147,7 @@ test("readerFreshnessGate reports fresh/stale/unknown layers offline, blocks onl
     profileGeneration: { observedVersion: "1.0.0", retrievedAt: "2026-12-01T00:00:00Z" },
     gs1OracleFixture: { retrievedAt: "2026-12-01T00:00:00Z" },
     standards: { retrievedAt: "2026-12-01T00:00:00Z" },
-    engineLabel: { observedVersion: "0.3.0", retrievedAt: "2026-12-20T00:00:00Z" },
+    engineLabel: { observedVersion: BQA_ENGINE_VERSION, retrievedAt: "2026-12-20T00:00:00Z" },
   };
   const fresh = checkReaderFreshness({ now, hostFacts: freshFacts, strict: true });
   assert.equal(fresh.layers.length, 6);

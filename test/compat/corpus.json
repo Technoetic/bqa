@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "description": "G0 3-Tier Compatibility Gate corpus: Tier A (CLI text/JSON + invalid-input refusal corpus), Tier B (double-run path-length byte identity), Tier C (cross-platform structural + bounded numeric tolerance).",
+  "cases": [
+    {
+      "id": "tiera_profiles_json",
+      "tier": "A",
+      "args": ["profiles"],
+      "expectStatus": 0,
+      "format": "json"
+    },
+    {
+      "id": "tiera_lcl_default",
+      "tier": "A",
+      "args": ["lcl", "--target", "0.999"],
+      "expectStatus": 0,
+      "format": "json"
+    },
+    {
+      "id": "tiera_gs1_valid",
+      "tier": "A",
+      "args": ["gs1", "--payload", "010950600013435210LOT26\\x1d17271231"],
+      "expectStatus": 0,
+      "format": "json"
+    },
+    {
+      "id": "tiera_dl_parse_valid",
+      "tier": "A",
+      "args": ["dl-parse", "--payload", "https://id.gs1.org/01/09506000134352/10/LOT26"],
+      "expectStatus": 0,
+      "format": "json"
+    },
+    {
+      "id": "tiera_validate_code128",
+      "tier": "A",
+      "args": ["validate", "--payload", "MES20261221", "--printer", "toshiba-bfv4-gs-203", "--label", "70x30", "--dots", "3"],
+      "expectStatus": 0,
+      "format": "json"
+    },
+    {
+      "id": "tiera_explain_text",
+      "tier": "A",
+      "args": ["explain", "--payload", "MES20261221", "--printer", "toshiba-bfv4-ts-300", "--dots", "4"],
+      "expectStatus": 0,
+      "format": "text"
+    },
+    {
+      "id": "tiera_refuse_fractional_dots",
+      "tier": "A",
+      "refusal": true,
+      "args": ["validate", "--payload", "MES2026", "--dots", "1.5"],
+      "expectStatus": 2,
+      "format": "json",
+      "assertContains": ["FRACTIONAL_MODULE_DOTS_BLOCKED"]
+    },
+    {
+      "id": "tiera_refuse_sst4_203dpi",
+      "tier": "A",
+      "refusal": true,
+      "args": ["validate", "--payload", "0109506000134352", "--symbology", "GS1_DATAMATRIX", "--printer", "toshiba-bfv4-gs-203", "--sst", "gs1-sst4-2d-mro"],
+      "expectStatus": 2,
+      "format": "json",
+      "assertContains": ["NO_INTEGER_DOT_CANDIDATE_FOR_PRINTER_AND_SST", "ROUTE_TO_300DPI_PRINTER"]
+    },
+    {
+      "id": "tiera_refuse_gs1_missing_sep",
+      "tier": "A",
+      "refusal": true,
+      "args": ["validate", "--symbology", "GS1_128", "--payload", "10LOT1230109506000134352"],
+      "expectStatus": 2,
+      "format": "json",
+      "assertContains": ["GS1_VAR_LEN_ERROR:10"]
+    },
+    {
+      "id": "tiera_refuse_gs1_bad_check_digit",
+      "tier": "A",
+      "refusal": true,
+      "args": ["gs1", "--payload", "]C10109506000134359"],
+      "expectStatus": 2,
+      "format": "json",
+      "assertContains": ["GS1_CHECK_DIGIT_ERROR:01"]
+    },
+    {
+      "id": "tiera_refuse_dl_credentials",
+      "tier": "A",
+      "refusal": true,
+      "args": ["dl-parse", "--payload", "https://user:pass@id.gs1.org/01/09506000134352"],
+      "expectStatus": 2,
+      "format": "json",
+      "assertContains": ["DL_CREDENTIALS_NOT_ALLOWED"]
+    },
+    {
+      "id": "tiera_refuse_unknown_printer",
+      "tier": "A",
+      "refusal": true,
+      "args": ["validate", "--payload", "MES2026", "--printer", "ghost-999", "--json"],
+      "expectStatus": 1,
+      "stream": "stderr",
+      "format": "json",
+      "assertContains": ["profile.unknown_preset"]
+    },
+    {
+      "id": "tiera_refuse_duplicate_json_key",
+      "tier": "A",
+      "refusal": true,
+      "fixtureJson": "{\"payload\":\"A\",\"payload\":\"B\"}",
+      "args": ["explain", "--in", "{FIXTURE}", "--json"],
+      "expectStatus": 1,
+      "stream": "stderr",
+      "format": "json",
+      "assertContains": ["json.duplicate_key", "\"where\": \"/payload\""]
+    },
+    {
+      "id": "tiera_refuse_unknown_fault_hook",
+      "tier": "A",
+      "refusal": true,
+      "env": { "BQA_TEST_FAULT": "bogus_hook" },
+      "args": ["validate", "--payload", "MES2026", "--json"],
+      "expectStatus": 1,
+      "stream": "stderr",
+      "format": "json",
+      "assertContains": ["fault.unknown_hook"]
+    },
+    {
+      "id": "tierb_approve_code128_svg_png",
+      "tier": "B",
+      "args": ["approve", "--payload", "MES20261221", "--printer", "toshiba-bfv4-gs-203", "--label", "70x30", "--dots", "3", "--svg-out", "{OUT}/label.svg", "--png-out", "{OUT}/label.png"],
+      "expectStatus": 0,
+      "format": "json",
+      "artifacts": ["label.svg", "label.png"]
+    },
+    {
+      "id": "tierb_approve_gs1_dm_svg_png",
+      "tier": "B",
+      "args": ["approve", "--payload", "010950600013435210LOT26", "--symbology", "GS1_DATAMATRIX", "--printer", "toshiba-bfv4-ts-300", "--label", "70x50", "--sst", "gs1-sst4-2d-mro", "--dots", "5", "--svg-out", "{OUT}/dm.svg", "--png-out", "{OUT}/dm.png"],
+      "expectStatus": 0,
+      "format": "json",
+      "artifacts": ["dm.svg", "dm.png"]
+    },
+    {
+      "id": "tierb_tpcl_packet",
+      "tier": "B",
+      "args": ["tpcl", "--payload", "MES20261221", "--dots", "3", "--pitch", "33", "--width", "70", "--height", "30"],
+      "expectStatus": 0,
+      "format": "raw"
+    },
+    {
+      "id": "tierb_zpl_packet",
+      "tier": "B",
+      "args": ["zpl", "--payload", "010950600013435210LOT26", "--gs1", "--label", "A6", "--dots", "3"],
+      "expectStatus": 0,
+      "format": "raw"
+    },
+    {
+      "id": "tierc_degrade_code128",
+      "tier": "C",
+      "args": ["degrade", "--payload", "MES20261221", "--dots", "3"],
+      "expectStatus": 0,
+      "format": "json",
+      "absTol": 1e-6,
+      "relTol": 1e-4
+    },
+    {
+      "id": "tierc_artwork_code128",
+      "tier": "C",
+      "args": ["artwork", "--payload", "MES20261221", "--dots", "3"],
+      "expectStatus": 0,
+      "format": "json",
+      "absTol": 1e-6,
+      "relTol": 1e-4
+    },
+    {
+      "id": "tierc_status_pinned_clock",
+      "tier": "C",
+      "args": ["status", "--now", "2026-12-23T00:00:00Z"],
+      "expectStatus": 0,
+      "format": "json",
+      "absTol": 1e-6,
+      "relTol": 1e-4
+    }
+  ]
+}

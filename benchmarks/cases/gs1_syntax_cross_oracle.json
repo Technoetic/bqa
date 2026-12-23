@@ -1,0 +1,21 @@
+{
+  "id": "gs1_syntax_cross_oracle",
+  "title": "GS1 Barcode Syntax Engine Pinned Cross-Oracle Comparison",
+  "description": "Replays all 30 pinned cross-oracle vectors comparing BQA GS1 Release 26.0 parser verdicts against pinned GS1 Barcode Syntax Engine C reference outputs.",
+  "evidenceColumn": "cross_code",
+  "runner": "gs1_cross_oracle",
+  "inputs": [
+    {
+      "path": "test/fixtures/gs1-oracle/cases.json",
+      "sha256": "fa9238a88bcd1e5b94a385b8281ae3134bff0955c008e5d075a23cdb9231d358"
+    }
+  ],
+  "params": {
+    "fixturePath": "test/fixtures/gs1-oracle/cases.json",
+    "quickLimit": 10
+  },
+  "acceptance": {
+    "minVerifiedCases": 30,
+    "maxFailures": 0
+  }
+}
