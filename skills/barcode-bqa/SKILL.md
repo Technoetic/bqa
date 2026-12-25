@@ -26,7 +26,12 @@ node "<plugin-root>/scripts/barcode-bqa.mjs" tpcl --payload LOT-007 --raster --j
 node "<plugin-root>/scripts/barcode-bqa.mjs" zpl --payload LOT-007 --raster --json
 node "<plugin-root>/scripts/barcode-bqa.mjs" approve --symbology GS1_DATAMATRIX --payload "010950600013435210L1\x1d21S1" --required-ais 01,10,21 --stress
 node "<plugin-root>/scripts/barcode-bqa.mjs" lcl --target 0.999
-node "<plugin-root>/scripts/barcode-bqa.mjs" explain --payload LOT-007 --printer toshiba-bfv4-ts-300 --dots 4
+node "<plugin-root>/scripts/barcode-bqa.mjs" lcl --trials 2995 --failures 0 --anytime
+node "<plugin-root>/scripts/barcode-bqa.mjs" diagnose --payload LOT-007 --dots 3 --orientation picket_fence
+node "<plugin-root>/scripts/barcode-bqa.mjs" epc --to-urn "https://id.gs1.org/01/09506000134352/21/SN01"
+node "<plugin-root>/scripts/barcode-bqa.mjs" epc --epcis-event --payload "https://id.gs1.org/01/09506000134352/21/SN01"
+node "<plugin-root>/scripts/barcode-bqa.mjs" artwork --payload LOT-007 --dots 3 --iso2024 --qualify
+node "<plugin-root>/scripts/barcode-bqa.mjs" explain --payload LOT-007 --printer toshiba-bfv4-ts-300 --dots 4 --replay
 node "<plugin-root>/scripts/barcode-bqa.mjs" schema --target approval
 node "<plugin-root>/scripts/barcode-bqa.mjs" patch --in request.json --ops '[{"op":"replace","path":"/moduleDots","value":4}]' --validate-approval
 node "<plugin-root>/scripts/barcode-bqa.mjs" demo --out bqa-workbench.html

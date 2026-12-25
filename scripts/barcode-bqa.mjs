@@ -11,11 +11,13 @@
  *   zpl       Create an approved ZPL packet (native or ^GF)
  *   gs1       Parse and validate GS1 Release 26.0 / MES compound barcode payloads
  *   dl-parse  Parse a GS1 Digital Link URI (path or compressed query form) offline
+ *   epc       Translate GS1 Digital Link / element string <-> EPC URN & emit EPCIS 2.0.1 ObjectEvent
+ *   diagnose  Multi-axis diagnostic overlay (geometry, stress, artwork, thermal, telemetry, elimination)
  *   artwork   Analyze artwork 660nm contrast / geometry / predicted grade (opt-in, not certification)
  *   breakdown Run the opt-in 90% read-rate breakdown-threshold axes (DataMatrix stress)
  *   status    Offline reader/standard/profile freshness gate and generation ladder
  *   degrade   Run all 13 deterministic degradation stress tests on a payload
- *   lcl       Calculate exact Clopper-Pearson one-sided 95% LCL sample sizes or lower bound
+ *   lcl       Calculate exact Clopper-Pearson (and opt-in SAVi anytime-valid) 95% LCL
  *   profiles  List verified printer profiles, label specs, and GS1 SST presets
  *   explain   Inspect resolved request parameters with [written]/[default] provenance
  *   schema    Emit Draft 2020-12 JSON Schema for BQA inputs and contracts
@@ -40,20 +42,31 @@ import {
   getLabelSpec,
   parseMesBarcodePayload,
   parseGs1DigitalLink,
+  digitalLinkToEpcUrn,
+  epcUrnToDigitalLink,
+  buildEpcisObjectEvent,
   analyzeArtwork,
+  qualifyExportedArtwork,
+  assessThermalOrientationRisk,
+  runVisionCascade,
   runBreakdownSuite,
   checkReaderFreshness,
   toGray255,
   clopperPearsonMinSamples,
   clopperPearsonLowerBound,
+  anytimeValidLowerBound,
   BqaError,
   parseStrictJson,
   formatErrorPayload,
   readActiveFault,
+  resolveDeterministicNow,
+  buildProvenanceEnvelope,
   explainLabelRequest,
   renderExplainText,
   buildBqaJsonSchema,
   applyAtomicJsonPatch,
+  overlayLabelDiagnostics,
+  buildReplayCommands,
 } from "../lib/core/index.mjs";
 import { auditProject, AUDIT_CONTROLS } from "../lib/audit/controls.mjs";
 import { createBqaServer } from "../lib/server/bqa-server.mjs";
@@ -174,7 +187,11 @@ Commands:
   zpl        --payload <str> [--dots 3] [--bar-height-dots 104] [--gs1] [--json]
   gs1        --payload <str> [--json] [--kinds GS1_DIGITAL_LINK]
   dl-parse   --payload <uri> [--require-https] [--compressed auto|true|false] [--json]
-  artwork    --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--json]
+  epc        --to-urn <dl-or-gs1> [--gcp-len 7] | --to-dl <urn> [--origin https://id.gs1.org]
+             | --epcis-event --payload <dl-or-gs1> [--biz-step commissioning] [--disposition active] [--urn-only]
+  diagnose   --payload <str> [--symbology ...] [--printer ...] [--label ...] [--sst ...] [--dots <int>]
+             [--orientation picket_fence|ladder] [--no-stress] [--no-artwork] [--observation <json>] [--history <json>] [--json]
+  artwork    --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--iso2024] [--qualify] [--json]
   breakdown  --payload <str> [--symbology DATAMATRIX] [--dots <int>] [--frames 12] [--seed 42]
              [--axis name1,name2] [--target 0.9] [--json]
   status     [--strict] [--now <iso>] [--facts <json-file>] [--json]
@@ -182,9 +199,9 @@ Commands:
   Label and printer options include --ecc L|M|Q|H, --bwr <dots>, --no-mod43, --no-hri,
              --required-ais 01,10, --payload-format auto|digital-link, --stress,
              --max-no-reads 0..13 and --raster (printer commands).
-  lcl        [--target 0.999] [--max-failures 0] [--trials N --failures F] [--json]
+  lcl        [--target 0.999] [--max-failures 0] [--trials N --failures F [--anytime]] [--json]
   profiles   [--json]
-  explain    [--in <json-file>] [--payload <str> --printer ... --label ... --sst ... --dots <n>] [--json]
+  explain    [--in <json-file>] [--payload <str> --printer ... --label ... --sst ... --dots <n>] [--replay] [--orientation picket_fence|ladder] [--json]
   schema     [--target all|approval|verifier|decode|benchmark|patch]
   patch      --in <json-file> --ops <patch-file-or-json> [--out <file> | --in-place] [--validate-approval] [--force] [--json]
   demo       --out <new-html-file>
@@ -364,10 +381,96 @@ async function main() {
     return;
   }
 
+  if (cmd === "epc") {
+    const gcpLen = flags["gcp-len"] !== undefined ? Number(flags["gcp-len"]) : 7;
+    const origin = typeof flags.origin === "string" ? flags.origin : "https://id.gs1.org";
+    let result;
+    if (flags["epcis-event"]) {
+      const rawPayload = unescapeControl(flags.payload ?? flags["to-urn"] ?? pos[0] ?? "");
+      result = buildEpcisObjectEvent({
+        payload: rawPayload,
+        companyPrefixLength: gcpLen,
+        origin,
+        bizStep: typeof flags["biz-step"] === "string" ? flags["biz-step"] : "commissioning",
+        disposition: typeof flags.disposition === "string" ? flags.disposition : "active",
+        action: typeof flags.action === "string" ? flags.action : "ADD",
+        eventTime: typeof flags["event-time"] === "string" ? flags["event-time"] : null,
+        readPoint: typeof flags["read-point"] === "string" ? flags["read-point"] : null,
+        bizLocation: typeof flags["biz-location"] === "string" ? flags["biz-location"] : null,
+        includeDigitalLink: !flags["urn-only"],
+      });
+    } else if (typeof flags["to-dl"] === "string") {
+      result = epcUrnToDigitalLink(flags["to-dl"], {
+        origin,
+        compressed: Boolean(flags.compressed),
+      });
+    } else {
+      const input = unescapeControl(flags["to-urn"] ?? flags.payload ?? pos[0] ?? "");
+      result = digitalLinkToEpcUrn(input, {
+        companyPrefixLength: gcpLen,
+        origin,
+      });
+    }
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exit(2);
+    return;
+  }
+
+  if (cmd === "diagnose") {
+    const payload = typeof flags.payload === "string" ? unescapeControl(flags.payload) : "";
+    if (!payload) throw new BqaError("input.invalid_option", "--payload <str> is required for diagnose.", { where: "/payload" });
+    const observation = typeof flags.observation === "string"
+      ? parseStrictJson(fs.readFileSync(path.resolve(flags.observation), "utf8"), { requireObject: true })
+      : null;
+    const rawHistory = typeof flags.history === "string"
+      ? parseStrictJson(fs.readFileSync(path.resolve(flags.history), "utf8"), { requireObject: false })
+      : null;
+    const historyRecords = Array.isArray(rawHistory)
+      ? rawHistory
+      : (rawHistory && Array.isArray(rawHistory.records) ? rawHistory.records : null);
+    const t0 = performance.now();
+    const diag = await overlayLabelDiagnostics({
+      payload,
+      symbology: typeof flags.symbology === "string" ? flags.symbology : "CODE128",
+      printerProfileId: typeof flags.printer === "string" ? flags.printer : "toshiba-bfv4-gs-203",
+      labelSpecId: typeof flags.label === "string" ? flags.label : "70x30",
+      sstPresetId: typeof flags.sst === "string" ? flags.sst : null,
+      moduleDots: flags.dots !== undefined ? Number(flags.dots) : null,
+      orientation: typeof flags.orientation === "string" ? flags.orientation : null,
+    }, {
+      includeStress: !flags["no-stress"],
+      includeArtwork: !flags["no-artwork"],
+      observation,
+      historyRecords,
+    });
+    const elapsed = performance.now() - t0;
+    const provenance = buildProvenanceEnvelope({
+      dataset: "bqa.cli.diagnose",
+      source: "computed",
+      cached: false,
+      inputs: [typeof flags.symbology === "string" ? flags.symbology : "CODE128"],
+      computedMs: elapsed,
+      servedMs: elapsed,
+      version: BQA_ENGINE_VERSION,
+    });
+    console.log(JSON.stringify({ ...diag, provenance }, null, 2));
+    return;
+  }
+
   if (cmd === "artwork") {
     const pngPath = typeof flags.png === "string" ? flags.png : pos[0];
+    const iso2024Metrics = Boolean(flags.iso2024);
     let result;
     let source;
+    let qualification = null;
+    const runQualify = (gray, width, height, expectedPayload, symbology) => qualifyExportedArtwork({
+      gray,
+      width,
+      height,
+      expectedPayload,
+      symbology,
+      decodeFn: (frame) => runVisionCascade({ ...frame, budgetMs: 250 }),
+    });
     if (pngPath) {
       const decoded = decode1BitPng(fs.readFileSync(path.resolve(pngPath)));
       result = analyzeArtwork({
@@ -375,7 +478,14 @@ async function main() {
         dotsPerMm: flags["dots-per-mm"] !== undefined ? Number(flags["dots-per-mm"]) : decoded.dotsPerMm,
         symbology: flags.symbology ?? null,
         moduleDots: flags.dots !== undefined ? Number(flags.dots) : null,
+        iso2024Metrics,
       });
+      if (flags.qualify) {
+        if (typeof flags.expected !== "string" || !flags.expected) {
+          throw new BqaError("input.invalid_option", "artwork --png --qualify requires --expected <payload>.", { where: "/expected" });
+        }
+        qualification = await runQualify(decoded.gray, decoded.width, decoded.height, unescapeControl(flags.expected), flags.symbology ?? null);
+      }
       source = { type: "png1bit", file: path.basename(pngPath), width: decoded.width, height: decoded.height };
     } else if (typeof flags.payload === "string" && flags.payload) {
       const payload = unescapeControl(flags.payload);
@@ -387,15 +497,20 @@ async function main() {
       });
       if (!approved.approved) { console.log(JSON.stringify(approved, null, 2)); process.exit(2); }
       const a = approved.artifact;
+      const gray = toGray255(a.bitmap);
       result = analyzeArtwork({
-        pixels: toGray255(a.bitmap), width: a.widthDots, height: a.heightDots,
+        pixels: gray, width: a.widthDots, height: a.heightDots,
         dotsPerMm: a.dotsPerMm, symbology: a.symbology, moduleDots: a.moduleDots,
+        iso2024Metrics,
       });
+      if (flags.qualify) {
+        qualification = await runQualify(gray, a.widthDots, a.heightDots, payload, a.symbology);
+      }
       source = { type: "approved-artifact", width: a.widthDots, height: a.heightDots, sha256: a.sha256 };
     } else {
       throw new Error("artwork requires --png <1bit-png> or --payload <str>");
     }
-    console.log(JSON.stringify({ source, ...result }, null, 2));
+    console.log(JSON.stringify({ source, ...result, ...(qualification ? { multiScaleQualification: qualification } : {}) }, null, 2));
     return;
   }
 
@@ -420,7 +535,7 @@ async function main() {
   }
 
   if (cmd === "status") {
-    const now = typeof flags.now === "string" ? Date.parse(flags.now) : Date.now();
+    const now = typeof flags.now === "string" ? Date.parse(flags.now) : resolveDeterministicNow().ms;
     if (!Number.isFinite(now)) throw new Error("INVALID --now");
     let hostFacts = {};
     if (typeof flags.facts === "string") {
@@ -473,8 +588,32 @@ async function main() {
       if (flags["max-no-reads"] !== undefined) rawReq.maxNoReads = optNum("max-no-reads");
     }
     const explained = explainLabelRequest(rawReq);
-    if (asJson) console.log(JSON.stringify(explained, null, 2));
-    else process.stdout.write(renderExplainText(explained));
+    const extra = {};
+    if (flags.replay) {
+      extra.replay = buildReplayCommands("approve", {
+        ...rawReq,
+        ...(typeof flags.orientation === "string" ? { orientation: flags.orientation } : {}),
+      });
+    }
+    if (typeof flags.orientation === "string") {
+      extra.thermalOrientationRisk = assessThermalOrientationRisk({
+        symbology: explained.fields.symbology.value,
+        orientation: flags.orientation,
+        moduleDots: explained.fields.moduleDots.value ?? 3,
+      });
+    }
+    if (asJson) {
+      console.log(JSON.stringify({ ...explained, ...extra }, null, 2));
+    } else {
+      process.stdout.write(renderExplainText(explained));
+      if (extra.thermalOrientationRisk) {
+        process.stdout.write(`Thermal Orientation (${extra.thermalOrientationRisk.orientation}): risk=${extra.thermalOrientationRisk.riskLevel} (${extra.thermalOrientationRisk.recommendation})\n`);
+      }
+      if (extra.replay) {
+        process.stdout.write(`Replay CLI: ${extra.replay.cli}\n`);
+        process.stdout.write(`Replay curl: ${extra.replay.curl}\n`);
+      }
+    }
     return;
   }
 
@@ -555,7 +694,14 @@ async function main() {
       const failures = Number(flags.failures ?? 0);
       if (!Number.isSafeInteger(trials) || trials < 1) throw new Error("INVALID_TRIALS");
       const lcl = clopperPearsonLowerBound(trials, failures, 0.05);
-      console.log(JSON.stringify({ trials, failures, observedRate: Number(((trials - failures) / trials).toFixed(6)), oneSided95Lcl: lcl }, null, 2));
+      const out = {
+        trials,
+        failures,
+        observedRate: Number(((trials - failures) / trials).toFixed(6)),
+        oneSided95Lcl: lcl,
+        ...(flags.anytime ? { anytimeValid95Lcl: anytimeValidLowerBound(trials, failures, 0.05) } : {}),
+      };
+      console.log(JSON.stringify(out, null, 2));
       return;
     }
     const target = Number(flags.target ?? 0.999);
