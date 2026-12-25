@@ -14,7 +14,7 @@ A finding carries one of five closed kinds:
 | `warning` | Valid execution with an operational or test-hook disclosure (e.g., active `BQA_TEST_FAULT`). |
 | `info` | Method provenance (e.g., which vision fallback tier rescued a decode); reported in `findings`, never in `warnings`. |
 
-Total catalogued codes: **32**.
+Total catalogued codes: **35**.
 
 ## Compatibility gate (`compat`)
 
@@ -35,6 +35,7 @@ Total catalogued codes: **32**.
 
 | code | kind | paths | legacy error(s) | summary |
 | --- | --- | --- | --- | --- |
+| `digital_link.epc_invalid` | error | cli, api | `EPC_INVALID_URN`, `EPC_INVALID_GCP_LENGTH`, `EPC_UNSUPPORTED_SCHEME`, `EPC_INVALID_EVENT` | EPC URN translation or EPCIS 2.0.1 ObjectEvent construction failed scheme, company-prefix, or check-digit validation. |
 | `digital_link.invalid_uri` | error | cli, api | `DL_INVALID_URI`, `DL_EMPTY`, `DL_INVALID_SCHEME`, `DL_HTTPS_REQUIRED`, `DL_CREDENTIALS_NOT_ALLOWED`, `DL_FRAGMENT_NOT_ALLOWED`, `DL_INVALID_ENCODING` | GS1 Digital Link URI failed scheme, structure, credential, or fragment validation. |
 | `digital_link.syntax_error` | error | cli, api | `DL_DUPLICATE_AI`, `DL_PRIMARY_KEY_REQUIRED`, `DL_INVALID_AI_KEY`, `DL_INVALID_PATH`, `DL_INVALID_QUERY`, `DL_COMPRESSED_NOT_ALLOWED`, `DL_NOT_COMPRESSED`, `DL_PARSE_ERROR`, `DL_INVALID_BUILD_INPUT`, `DL_INVALID_COMPRESSED_OPTION` | GS1 Digital Link path or compressed query violated AI uniqueness, primary key, check digit, or value grammar. |
 
@@ -70,6 +71,8 @@ Total catalogued codes: **32**.
 | code | kind | paths | legacy error(s) | summary |
 | --- | --- | --- | --- | --- |
 | `server.auth_or_transport` | error | rest | `UNAUTHORIZED`, `BODY_TOO_LARGE`, `NON_LOOPBACK_HOST_FORBIDDEN`, `BQA_SERVER_TOKEN_TOO_SHORT`, `NOT_FOUND`, `INVALID_URL` | Loopback HTTP service rejected the host binding, authentication header, route, or request body size. |
+| `server.compute_budget_exceeded` | error | rest | `COMPUTE_BUDGET_EXCEEDED` | Pre-execution compute budget guard rejected an oversized decode request before executing WASM. |
+| `server.not_ready` | unavailable | rest | `SERVER_NOT_READY` | Loopback HTTP service is alive but has not passed its offline WASM reader readiness gate. |
 
 ## Printer command emission (`printer`)
 

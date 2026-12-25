@@ -27,6 +27,9 @@
     "v040-diagnostics-and-strict-json.test.mjs",
     "v040-explain-schema-patch.test.mjs",
     "v040-g0-and-benchmarks.test.mjs",
+    "v050-diagnose-rs-erasure-artwork.test.mjs",
+    "v050-epc-rest-and-property-metamorphic.test.mjs",
+    "v050-sequential-stats-and-contracts.test.mjs",
     "verifier-parameters-strict.test.mjs",
     "vision-cascade.test.mjs"
   ],

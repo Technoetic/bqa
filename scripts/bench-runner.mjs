@@ -398,11 +398,19 @@ export async function runBenchmarkSuite({
 
   const anyFail = results.some((r) => r.status === "FAIL");
   const overallStatus = anyFail ? "FAIL" : (quick ? "SMOKE" : "PASS");
+  const provenance = B.buildProvenanceEnvelope({
+    dataset: "bqa.benchmark.suite",
+    source: "computed",
+    cached: false,
+    inputs: results.map((r) => r.id),
+    version: B.BQA_ENGINE_VERSION,
+  });
   const summary = {
     schemaVersion: 1,
     engineVersion: B.BQA_ENGINE_VERSION,
     quick,
     overallStatus,
+    provenance,
     evidenceColumns: [...EVIDENCE_COLUMNS],
     byEvidenceColumn,
     results,
@@ -416,6 +424,42 @@ export async function runBenchmarkSuite({
   }
 
   return summary;
+}
+
+/**
+ * Compares two benchmark `results.json` summaries across generations using the
+ * 8-class generational revisit taxonomy (`stable_pass`, `stable_miss`, `revealed`,
+ * `appeared`, `vanished`, `misread_introduced`, `misread_eliminated`, `flagged`).
+ */
+export function compareBenchmarkRuns(olderSummary, newerSummary) {
+  if (!olderSummary || typeof olderSummary !== "object" || !Array.isArray(olderSummary.results)) {
+    throw new B.BqaError("input.invalid_option", "Invalid older benchmark summary.", { where: "/older" });
+  }
+  if (!newerSummary || typeof newerSummary !== "object" || !Array.isArray(newerSummary.results)) {
+    throw new B.BqaError("input.invalid_option", "Invalid newer benchmark summary.", { where: "/newer" });
+  }
+  const modeMismatch = Boolean(olderSummary.quick) !== Boolean(newerSummary.quick);
+  const toRevisitEntries = (summary) => summary.results.map((r) => {
+    const misread = Number(r.metrics?.misreads ?? 0) > 0;
+    const passed = r.status === "PASS" || (Boolean(summary.quick) && r.status === "SMOKE");
+    const verdict = modeMismatch
+      ? "flagged"
+      : (misread ? "misread" : (passed ? "correct" : "miss"));
+    return { id: r.id, verdict };
+  });
+
+  const revisit = B.classifyGenerationRevisit(toRevisitEntries(olderSummary), toRevisitEntries(newerSummary), {
+    olderLabel: olderSummary.engineVersion ?? "older",
+    newerLabel: newerSummary.engineVersion ?? "newer",
+  });
+  return {
+    olderVersion: olderSummary.engineVersion ?? null,
+    newerVersion: newerSummary.engineVersion ?? null,
+    olderQuick: Boolean(olderSummary.quick),
+    newerQuick: Boolean(newerSummary.quick),
+    modeMismatch,
+    ...revisit,
+  };
 }
 
 async function main() {
@@ -481,7 +525,28 @@ async function main() {
     return;
   }
 
-  console.error("Usage: node scripts/bench-runner.mjs <list|show|run|report>");
+  if (sub === "compare") {
+    const positional = args.slice(1).filter((a) => !a.startsWith("--"));
+    const [olderArg, newerArg] = positional;
+    if (!olderArg || !newerArg) {
+      throw new B.BqaError("input.invalid_option", "Usage: bench-runner.mjs compare <older-dir> <newer-dir> [--fail-on-regression]", { where: "/args" });
+    }
+    const loadResults = (p) => {
+      const resolved = path.resolve(p);
+      const file = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()
+        ? path.join(resolved, "results.json")
+        : resolved;
+      return B.parseStrictJson(fs.readFileSync(file, "utf8"), { requireObject: true });
+    };
+    const comparison = compareBenchmarkRuns(loadResults(olderArg), loadResults(newerArg));
+    console.log(JSON.stringify(comparison, null, 2));
+    if (args.includes("--fail-on-regression") && comparison.hasRegression) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  console.error("Usage: node scripts/bench-runner.mjs <list|show|run|report|compare>");
   process.exit(1);
 }
 

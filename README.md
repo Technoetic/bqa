@@ -37,12 +37,15 @@ node scripts/barcode-bqa.mjs approve --symbology QR --payload "생산-01" --ecc 
 node scripts/barcode-bqa.mjs approve --symbology GS1_DATAMATRIX --payload "010950600013435210L1\x1d21S1" --required-ais 01,10,21 --stress
 node scripts/barcode-bqa.mjs tpcl --payload LOT-007 --raster --json
 node scripts/barcode-bqa.mjs zpl --symbology QR --payload "생산-01" --json
-node scripts/barcode-bqa.mjs lcl --trials 2995 --failures 0
+node scripts/barcode-bqa.mjs lcl --trials 2995 --failures 0 --anytime
 node scripts/barcode-bqa.mjs dl-parse --payload "https://example.com/01/09506000134352/10/LOT009/21/SN00042"
-node scripts/barcode-bqa.mjs artwork --payload LOT-007 --dots 3
+node scripts/barcode-bqa.mjs epc --to-urn "https://id.gs1.org/01/09506000134352/21/SN00042"
+node scripts/barcode-bqa.mjs epc --epcis-event --payload "https://id.gs1.org/01/09506000134352/21/SN00042"
+node scripts/barcode-bqa.mjs diagnose --payload LOT-007 --dots 3 --orientation picket_fence
+node scripts/barcode-bqa.mjs artwork --payload LOT-007 --dots 3 --iso2024 --qualify
 node scripts/barcode-bqa.mjs breakdown --payload DM-01 --symbology DATAMATRIX --axis rotationDeg,noiseSigma --frames 4
 node scripts/barcode-bqa.mjs status --json
-node scripts/barcode-bqa.mjs explain --payload LOT-007 --printer toshiba-bfv4-ts-300 --dots 4
+node scripts/barcode-bqa.mjs explain --payload LOT-007 --printer toshiba-bfv4-ts-300 --dots 4 --replay
 node scripts/barcode-bqa.mjs schema --target approval
 node scripts/barcode-bqa.mjs patch --in request.json --ops '[{"op":"replace","path":"/moduleDots","value":4}]' --validate-approval
 node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-finding
@@ -60,6 +63,15 @@ node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-
 | 인쇄 | 프린터별 정수 도트, 여백, 사람이 읽는 문구의 높이, 안전한 바 폭 보정, 1비트 PNG와 SVG. GS1·한글 등은 승인된 도트맵으로 TPCL 또는 ZPL을 생성합니다. |
 | 입력 | 두 프레임의 일치 확인, HID 한글 입력기 복구, Web Serial 구분자 보존, 사진의 복수 코드 거부, 승인 라벨 형식과 원문 대조 |
 | 집계 | 첫 시도, 재시도, 중복 전송, 미판독, 오독, MES 저장 확인을 따로 기록합니다. `stratumKey`로 장비·작업조별 관측값을 분리할 수 있습니다. |
+
+## 0.5.0에서 달라진 점
+
+- 기존 21개 정적 통제(`B01`–`B21`), 13종 손상 시험, 8계층 실패 텔레메트리, G0 21건 호환성 게이트, 기본 승인·인쇄·저장·판독 동작과 런타임 의존성 0은 그대로 유지하면서 순차 통계·다축 진단·RS 소거 복호·ISO 15415:2024·EPC/EPCIS 2.0.1 연동을 추가했습니다(모든 신규 기능은 opt-in 또는 신규 명령이며 순수 JS 클린룸 구현).
+- **언제나 유효한 순차 통계·변화점·다중검정 보정**(`lib/core/telemetry.mjs`, `lib/core/contracts.mjs`): 실시간 모니터링용 SAVi Beta-Binomial e-프로세스 신뢰하한(`anytimeValidLowerBound`, `lcl --anytime`), Shiryaev–Roberts 하향 드리프트 경보(`runEDetectorShift`), Bernoulli Bayesian Blocks 정밀 변화점 분할(`detectBayesianBlocks`), 비독립/단일로트 오용을 차단하는 통계 준비성 게이트(`assessStatisticalReadiness`), `detectLayerDisagreement()` opt-in Holm–Bonferroni FWER 보정 및 시드 순열 귀무분포(`holmBonferroniAdjust`), 중도절단(censored) 기록을 분리하는 인쇄 사전 준비성 평가(`assessPrintReadiness`)와 8-클래스 세대 비교(`classifyGenerationRevisit`, `bench-runner compare`)를 추가했습니다.
+- **다축 `diagnose` 오버레이·일반 원인 소거·Spotlighting·3종 재현 명령**(`lib/core/diagnose.mjs`, `barcode-bqa diagnose`, `POST /bqa/v1/diagnose`): 6개 독립 진단 축의 점수 공간을 분리 유지하고 2축 이상 교차 합의 시에만 조사 리드(`leads[]`)를 생성합니다(`overlayLabelDiagnostics`). `diagnoseScanDiscrepancy()`는 알려진 물리·입력 원인을 먼저 소거하고 미설명 건만 `unexplained`로 분리하며, `spotlightUntrustedData()`로 비신뢰 바코드 문자열을 데이터로 격리하고 `buildReplayCommands()`(`explain --replay`)로 토큰 없는 CLI/curl/MCP 재현 명령을 생성합니다.
+- **순수 JS GF(256) Reed-Solomon 소거 복호화 + ISO/IEC 15415 UEC & 2024 정밀 지표 + 열전사 방향 물리**(`lib/core/rs-erasure.mjs`, `lib/core/artwork.mjs`, `lib/core/degradations.mjs`): QR(`0x11d/fcr=0`)과 Data Matrix(`0x12d/fcr=1`) 모두에서 `2e + s <= ecCount`(소거 시 최대 2배 복원) + UEC 등급을 계산하며, `artwork --iso2024`(PG/ANU/GNU/MOD-RM, `predicted:true`)와 `--qualify`(원본·50% 축소·3×3 블러 3단계 자체 적격성 검증), `degDeadDotOrientation()` 및 `assessThermalOrientationRisk()`(`picket_fence` vs `ladder`, `explain --orientation`)를 제공합니다.
+- **오프라인 GS1 TDS 2.3 EPC URN ↔ Digital Link 번역 및 EPCIS 2.0.1 JSON-LD 브리지**(`lib/core/digital-link.mjs`, `barcode-bqa epc`): SGTIN·LGTIN·SSCC·SGLN 양방향 변환(`digitalLinkToEpcUrn`, `epcUrnToDigitalLink`)과 EPCIS 2.0.1 `ObjectEvent` 생성(`buildEpcisObjectEvent`)을 네트워크 호출 없이 지원합니다.
+- **REST `/bqa/v1/ready` 준비성 게이트·사전 연산 예산 가드·`SOURCE_DATE_EPOCH` 프로비넌스 & 속성/변성 테스트**(`lib/server/bqa-server.mjs`, `lib/core/diagnostics.mjs`): `/bqa/v1/health`(생존)와 `/bqa/v1/ready`(WASM 예열 전 503 → 통과 후 200)를 분리하고, `/bqa/v1/decode` 실행 전 픽셀·예산 한도 초과를 `server.compute_budget_exceeded`로 차단하며, `SOURCE_DATE_EPOCH` 결정론적 타임스탬프와 시드 기반 속성/변성 테스트(30개 테스트 파일·139개 테스트, 0 skip)를 도입했습니다.
 
 ## 0.4.0에서 달라진 점
 
