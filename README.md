@@ -42,7 +42,8 @@ node scripts/barcode-bqa.mjs dl-parse --payload "https://example.com/01/09506000
 node scripts/barcode-bqa.mjs epc --to-urn "https://id.gs1.org/01/09506000134352/21/SN00042"
 node scripts/barcode-bqa.mjs epc --epcis-event --payload "https://id.gs1.org/01/09506000134352/21/SN00042"
 node scripts/barcode-bqa.mjs diagnose --payload LOT-007 --dots 3 --orientation picket_fence
-node scripts/barcode-bqa.mjs artwork --payload LOT-007 --dots 3 --iso2024 --qualify
+node scripts/barcode-bqa.mjs periodic --in telemetry.json --mode all --json
+node scripts/barcode-bqa.mjs artwork --payload LOT-007 --dots 3 --iso2024 --robust-reflectance --qualify
 node scripts/barcode-bqa.mjs breakdown --payload DM-01 --symbology DATAMATRIX --axis rotationDeg,noiseSigma --frames 4
 node scripts/barcode-bqa.mjs status --json
 node scripts/barcode-bqa.mjs explain --payload LOT-007 --printer toshiba-bfv4-ts-300 --dots 4 --replay
@@ -63,6 +64,13 @@ node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-
 | 인쇄 | 프린터별 정수 도트, 여백, 사람이 읽는 문구의 높이, 안전한 바 폭 보정, 1비트 PNG와 SVG. GS1·한글 등은 승인된 도트맵으로 TPCL 또는 ZPL을 생성합니다. |
 | 입력 | 두 프레임의 일치 확인, HID 한글 입력기 복구, Web Serial 구분자 보존, 사진의 복수 코드 거부, 승인 라벨 형식과 원문 대조 |
 | 집계 | 첫 시도, 재시도, 중복 전송, 미판독, 오독, MES 저장 확인을 따로 기록합니다. `stratumKey`로 장비·작업조별 관측값을 분리할 수 있습니다. |
+
+## 0.6.0에서 달라진 점
+
+- 기존 21개 정적 통제(`B01`–`B21`), 13종 손상 시험, 8계층 실패 텔레메트리, G0 21건 호환성 게이트, 기본 6패널 `diagnose`, 승인·인쇄·저장·판독 동작과 런타임 의존성 0은 그대로 유지하면서 주기성 결함 탐지·선형 버스트·플리트 메타분석·멀티프레임 비전 복원을 추가했습니다(모두 opt-in 또는 신규 진입점, 순수 JS 클린룸 구현).
+- **주기적 하드웨어 결함 탐지 & O(N) 버스트 분할**(`lib/core/telemetry.mjs`, `barcode-bqa periodic`): 불규칙 타임스탬프 스캔 로그에서 플래튼 롤러 편마모·리본 떨림 같은 주기 결함을 탐지하는 부동평균 GLS 및 다중 장비 기준선 오프셋 동시 제거 Multi-Instrument GLS(`detectPeriodicDefect`, `arXiv:0901.2573`·`arXiv:1703.09824`·`arXiv:2608.20436`), 샘플링 주기 앨리어싱 경고(`windowPower`·`aliasingWarning`), 희귀 불량용 보수적 해석 Poisson 선형 FAP 상한(`arXiv:2611.05510`), 그리고 최대 20만 건을 선형 시간 O(N)으로 분할하는 PDRS 방식 버스트 탐지(`detectBurstSegmentsLinear`, `arXiv:2605.02843`)를 추가했습니다.
+- **플리트 이질성 메타분석 & 독립 런 재발 게이트**(`lib/core/contracts.mjs`, `lib/core/diagnose.mjs`): 프린터·스캐너·라인 간 불량률 차이를 DerSimonian–Laird 역분산 고정/랜덤효과 모형으로 검정해 Cochran Q·정확 카이제곱 p값·τ²·Higgins–Thompson I²(`fleetHeterogeneityHigh`, I² > 50%)를 산출하는 `assessFleetHeterogeneity()`와, 단일 로트/리본 내 연쇄 불량(`adjacent_single_run` → `no_claim`)과 3개 이상 독립 런 교차 재발(`distant_cross_run` → `systemic_claimable`)을 구분하는 `classifyRecurrenceIndependence()`를 추가하고 `overlayLabelDiagnostics()` 및 `POST /bqa/v1/diagnose`의 선택 패널로 연결했습니다.
+- **카메라 버스트 Lucky Stacking · 1D Richardson–Lucy · RCR 반사율 · Modified Radon 각도 추정**(`lib/core/vision.mjs`, `lib/core/artwork.mjs`): DONUTS 1D X/Y 투영 서브픽셀 정합(`estimateShift1DProjection`, `arXiv:1304.2405`·`arXiv:1804.00174`)과 선명도 선별·중앙값 합성 기반 멀티프레임 스태킹(`luckyStackFrames`, `arXiv:2012.05480`), 모션/초점 블러 1D 스캔라인 복원용 정규화 Richardson–Lucy 디컨볼루션(`deconvolve1DScanline`, `arXiv:1905.07096`·`arXiv:2411.00991`, `runVisionCascade` opt-in `deconvolve1D: true` — Blur Gate 및 다중 행 합의 적용), 정반사·먼지 이상치를 제거하는 반복 Robust Chauvenet Rejection(`robustChauvenetFilter`, `robustReflectanceBounds`, `artwork --robust-reflectance`, `arXiv:2301.07838`), 그리고 강한 반사광 하에서도 ±14° 범위를 넘는 급경사 각도를 서브도(sub-degree)로 복원하는 Modified Radon 각도 추정(`estimateOrientationRadon`, `arXiv:2602.17816`, `runVisionCascade` opt-in `radonOrientation: true`)을 추가했습니다.
 
 ## 0.5.0에서 달라진 점
 

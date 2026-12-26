@@ -54,9 +54,9 @@ for (const ctrl of AUDIT_CONTROLS) {
   assertOk(`docs/controls.md documents ${ctrl.id}`, controlsDoc.includes(`**${ctrl.id}**`));
 }
 
-// 3. All 72 references present in docs/references.md
+// 3. All 86 references present in docs/references.md
 const refsDoc = readText("docs/references.md");
-for (let n = 1; n <= 72; n++) {
+for (let n = 1; n <= 86; n++) {
   assertOk(`docs/references.md contains #${n}`, new RegExp(`^${n}\\.\\s+\\*\\*`, "m").test(refsDoc));
 }
 
@@ -139,7 +139,7 @@ if (fs.existsSync(llmsPath)) {
   assertOk(`llms.txt references v${pkg.version}`, llms.includes(`v${pkg.version}`));
   const cliCommands = [
     "check", "approve", "plan", "validate", "tpcl", "zpl", "gs1", "dl-parse",
-    "epc", "diagnose", "artwork", "breakdown", "status", "degrade", "lcl", "profiles",
+    "epc", "diagnose", "periodic", "artwork", "breakdown", "status", "degrade", "lcl", "profiles",
     "explain", "schema", "patch", "demo", "serve",
   ];
   for (const cmd of cliCommands) {
@@ -287,4 +287,4 @@ if (errors.length > 0) {
   for (const e of errors) console.error("  -", e);
   process.exit(1);
 }
-console.log(`PARITY OK: v${pkg.version}, 21/21 controls, 72/72 references, ${ERROR_CODE_CATALOGUE.length} error codes, ${checkedLinks} doc links/anchors verified, 3 skills, llms.txt & dist bundles fresh, 0 hygiene issues.`);
+console.log(`PARITY OK: v${pkg.version}, 21/21 controls, 86/86 references, ${ERROR_CODE_CATALOGUE.length} error codes, ${checkedLinks} doc links/anchors verified, 3 skills, llms.txt & dist bundles fresh, 0 hygiene issues.`);

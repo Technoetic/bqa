@@ -1,4 +1,4 @@
-/* mes-barcode-bqa v0.5.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
+/* mes-barcode-bqa v0.6.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
 
 (function (globalScope) {
   "use strict";
@@ -14,7 +14,7 @@
  * - Industrial 600 dpi class: 23.6 dots/mm (600 dpi) / 24.0 dots/mm (609.6 dpi)
  */
 
-const BQA_ENGINE_VERSION = "0.5.0";
+const BQA_ENGINE_VERSION = "0.6.0";
 const GS1_RELEASE_DEFAULT = "26.0";
 
 const PRINTER_PROFILES = Object.freeze({
@@ -290,6 +290,7 @@ const ERROR_CODE_AREAS = Object.freeze({
   input: "Input & options",
   json: "JSON parsing",
   patch: "RFC 6902 patch",
+  periodic: "Periodic & burst telemetry",
   printer: "Printer command emission",
   profile: "Printer, label & SST profiles",
   server: "Loopback HTTP service",
@@ -453,7 +454,7 @@ const _diagRawCatalogue = [
   },
   {
     code: "input.invalid_option",
-    legacyCodes: ["INVALID_OPTION", "INVALID_PAYLOAD_TYPE", "INVALID_PAYLOAD_UTF8", "CONFLICTING_PAYLOADS", "INVALID_HRI", "INVALID_COPIES", "INVALID_BASE64", "INVALID_TRIALS", "INVALID_STRESS_POLICY"],
+    legacyCodes: ["INVALID_OPTION", "INVALID_PAYLOAD_TYPE", "INVALID_PAYLOAD_UTF8", "CONFLICTING_PAYLOADS", "INVALID_HRI", "INVALID_COPIES", "INVALID_BASE64", "INVALID_TRIALS", "INVALID_STRESS_POLICY", "INVALID_ALPHA", "INVALID_BASELINE_RATE", "INVALID_RCR_INPUT", "INVALID_ARTWORK_INPUT"],
     kinds: ["error"],
     paths: ["cli", "rest", "api"],
     whereDefault: "/",
@@ -495,6 +496,24 @@ const _diagRawCatalogue = [
     whereDefault: "/0",
     hint: "Check RFC 6902 operation syntax (add/remove/replace/move/copy/test), RFC 6901 pointer path, and target existence; no output was written.",
     summary: "An atomic RFC 6902 JSON Patch operation failed or its patched result failed validation.",
+  },
+  {
+    code: "periodic.grid_limit_exceeded",
+    legacyCodes: ["PERIODIC_GRID_LIMIT_EXCEEDED", "PERIODIC_SAMPLE_LIMIT_EXCEEDED", "BURST_SAMPLE_LIMIT_EXCEEDED"],
+    kinds: ["error"],
+    paths: ["cli", "api"],
+    whereDefault: "/maxFrequencies",
+    hint: "Keep periodic samples <= 20,000, frequency grid <= 16,384, and linear burst samples <= 200,000.",
+    summary: "Periodic periodogram or linear burst segmentation exceeded deterministic compute bounds.",
+  },
+  {
+    code: "periodic.invalid_input",
+    legacyCodes: ["INVALID_PERIODIC_SAMPLES", "INVALID_PERIODIC_SAMPLE", "INVALID_BURST_SAMPLES", "UNSORTED_TIMESTAMPS", "INVALID_FLEET_STRATA", "INVALID_RECURRENCE_EVENTS"],
+    kinds: ["error"],
+    paths: ["cli", "api"],
+    whereDefault: "/samples",
+    hint: "Supply finite timestamps/values, monotonic time order (or sortByTime:true), and valid stratum/event records.",
+    summary: "Periodic defect, burst segmentation, fleet heterogeneity, or recurrence independence received malformed input.",
   },
   {
     code: "printer.invalid_job",
@@ -603,6 +622,15 @@ const _diagRawCatalogue = [
     whereDefault: "/grayBase64",
     hint: "Provide width*height matching Uint8Array luminance bytes within 1..4,000,000 pixels.",
     summary: "Vision decode or optical calculator received malformed image buffer dimensions or parameters.",
+  },
+  {
+    code: "vision.stack_limit_exceeded",
+    legacyCodes: ["LUCKY_STACK_FRAME_LIMIT_EXCEEDED", "DECONVOLVE_SIGNAL_LIMIT_EXCEEDED", "RCR_LIMIT_EXCEEDED"],
+    kinds: ["error"],
+    paths: ["vision", "api"],
+    whereDefault: "/frames",
+    hint: "Keep lucky-stacking burst size within 1..64 frames, 1D deconvolution scanlines within 16..16,384 samples, and RCR arrays <= 1,000,000 elements.",
+    summary: "Multi-frame lucky stacking, 1D Richardson-Lucy deconvolution, or RCR outlier filtering exceeded deterministic compute limits.",
   },
   {
     code: "vision.no_read_or_timeout",
@@ -5847,6 +5875,7 @@ function analyzeArtwork({
   minBarHmm = null,
   wavelengthNm = 660,
   iso2024Metrics = false,
+  robustReflectance = false,
 } = {}) {
   if (!(pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray) ||
       !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
@@ -6046,6 +6075,10 @@ function analyzeArtwork({
     }
   }
 
+  const robustBlock = robustReflectance
+    ? robustReflectanceBounds(lin, width, height, { linearInput: true, inkMask: ink })
+    : null;
+
   return {
     predicted: true,
     isCertification: false,
@@ -6057,6 +6090,328 @@ function analyzeArtwork({
     findings,
     notice: ARTWORK_NOTICE,
     ...(iso2024 ? { iso2024 } : {}),
+    ...(robustBlock ? { robustReflectance: robustBlock } : {}),
+  };
+}
+
+// --- v0.6.0 Robust Chauvenet Rejection (RCR, Konz & Reichart 2023 arXiv:2301.07838) ---
+// Clean-room mathematical implementation directly from arXiv:2301.07838; zero code copied.
+
+const _artSqrt2 = Math.SQRT2;
+const MAX_RCR_VALUES = 1_000_000;
+
+/** Abramowitz & Stegun 7.1.26 complementary error function erfc(x) (max error < 1.5e-7). */
+function _artErfc(x) {
+  const ax = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * ax);
+  const poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  const res = poly * Math.exp(-ax * ax);
+  return x >= 0 ? res : 2 - res;
+}
+
+function _artSortedMedian(sorted) {
+  const n = sorted.length;
+  if (n === 0) return 0;
+  const mid = n >> 1;
+  return (n & 1) === 1 ? sorted[mid] : 0.5 * (sorted[mid - 1] + sorted[mid]);
+}
+
+function _artSortedQuantile(sorted, q) {
+  const n = sorted.length;
+  if (n === 0) return 0;
+  const pos = q * (n - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(n - 1, lo + 1);
+  const f = pos - lo;
+  return sorted[lo] * (1 - f) + sorted[hi] * f;
+}
+
+/**
+ * Iterative Robust Chauvenet Rejection (RCR, Konz & Reichart 2023 arXiv:2301.07838).
+ * Replaces classical non-robust sample mean/std with median + MAD/IQR scale so heavily
+ * contaminated pixel distributions (specular glare spikes, dust specks) cannot mask outliers.
+ */
+function robustChauvenetFilter(values, {
+  mode = "two_sided",
+  scaleEstimator = "mad",
+  chauvenetFactor = 0.5,
+  maxIterations = 25,
+  minRetained = 3,
+} = {}) {
+  const isTyped = ArrayBuffer.isView(values) && !(values instanceof DataView);
+  if (!Array.isArray(values) && !isTyped) throw new Error("INVALID_RCR_INPUT");
+  if (values.length > MAX_RCR_VALUES) throw new Error("RCR_LIMIT_EXCEEDED");
+  if (!["two_sided", "upper", "lower"].includes(mode)) throw new Error("INVALID_RCR_INPUT");
+  if (!["mad", "iqr"].includes(scaleEstimator)) throw new Error("INVALID_RCR_INPUT");
+  if (!Number.isFinite(chauvenetFactor) || !(chauvenetFactor > 0)) throw new Error("INVALID_RCR_INPUT");
+  if (!Number.isSafeInteger(maxIterations) || maxIterations < 1 || maxIterations > 200) throw new Error("INVALID_RCR_INPUT");
+  if (!Number.isSafeInteger(minRetained) || minRetained < 1) throw new Error("INVALID_RCR_INPUT");
+
+  const nInput = values.length;
+  const inlierMask = new Uint8Array(nInput);
+  const activeIndices = [];
+  let nonFiniteCount = 0;
+  for (let i = 0; i < nInput; i++) {
+    const raw = values[i];
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+      inlierMask[i] = 1;
+      activeIndices.push(i);
+    } else {
+      nonFiniteCount++;
+    }
+  }
+
+  if (activeIndices.length === 0) {
+    return {
+      algorithm: "robust-chauvenet-rejection",
+      mode,
+      scaleEstimator,
+      nInput,
+      nonFiniteCount,
+      nInliers: 0,
+      nOutliers: 0,
+      outlierFraction: 0,
+      iterations: 0,
+      converged: true,
+      location: null,
+      scale: null,
+      inlierMean: null,
+      inlierMin: null,
+      inlierMax: null,
+      inlierMask,
+      outlierIndices: [],
+    };
+  }
+
+  let current = activeIndices;
+  let iterations = 0;
+  let converged = false;
+  let location = 0;
+  let scale = 0;
+
+  for (let iter = 0; iter < maxIterations; iter++) {
+    iterations = iter + 1;
+    const m = current.length;
+    const vals = new Float64Array(m);
+    for (let i = 0; i < m; i++) vals[i] = Number(values[current[i]]);
+    vals.sort();
+    location = _artSortedMedian(vals);
+
+    if (scaleEstimator === "iqr") {
+      const iqr = _artSortedQuantile(vals, 0.75) - _artSortedQuantile(vals, 0.25);
+      scale = 0.741301109252801 * iqr;
+    } else {
+      const absDevs = new Float64Array(m);
+      for (let i = 0; i < m; i++) absDevs[i] = Math.abs(vals[i] - location);
+      absDevs.sort();
+      const mad = _artSortedMedian(absDevs);
+      scale = 1.482602218505602 * mad;
+      if (!(scale > 1e-12)) {
+        const iqr = _artSortedQuantile(vals, 0.75) - _artSortedQuantile(vals, 0.25);
+        scale = 0.741301109252801 * iqr;
+      }
+      // Fallback for heavily quantized distributions (>75% exact mode + <25% outliers): Gaussian-calibrated MeanAD
+      if (!(scale > 1e-12) && vals[m - 1] - vals[0] > 1e-12) {
+        let sumAbs = 0;
+        for (let i = 0; i < m; i++) sumAbs += Math.abs(vals[i] - location);
+        scale = 1.2533141373155001 * (sumAbs / m);
+      }
+    }
+
+    if (m <= minRetained || !(scale > 1e-12)) {
+      converged = true;
+      break;
+    }
+
+    // Score each current point under Chauvenet probability m * p_tail < chauvenetFactor
+    const flagged = [];
+    for (let i = 0; i < m; i++) {
+      const idx = current[i];
+      const v = Number(values[idx]);
+      let z;
+      let pTail;
+      if (mode === "upper") {
+        z = (v - location) / scale;
+        pTail = z > 0 ? 0.5 * _artErfc(z / _artSqrt2) : 1;
+      } else if (mode === "lower") {
+        z = (location - v) / scale;
+        pTail = z > 0 ? 0.5 * _artErfc(z / _artSqrt2) : 1;
+      } else {
+        z = Math.abs(v - location) / scale;
+        pTail = _artErfc(z / _artSqrt2);
+      }
+      if (m * pTail < chauvenetFactor) {
+        flagged.push({ idx, z });
+      }
+    }
+
+    if (flagged.length === 0) {
+      converged = true;
+      break;
+    }
+
+    // Never drop below minRetained; if excess points flagged, reject the most extreme first
+    const maxDrop = Math.max(0, m - minRetained);
+    if (maxDrop === 0) {
+      converged = true;
+      break;
+    }
+    if (flagged.length > maxDrop) {
+      flagged.sort((a, b) => b.z - a.z);
+      flagged.length = maxDrop;
+    }
+    const dropSet = new Set(flagged.map((f) => f.idx));
+    const next = [];
+    for (const idx of current) {
+      if (dropSet.has(idx)) inlierMask[idx] = 0;
+      else next.push(idx);
+    }
+    current = next;
+  }
+
+  let sum = 0;
+  let mn = Infinity;
+  let mx = -Infinity;
+  for (const idx of current) {
+    const v = Number(values[idx]);
+    sum += v;
+    if (v < mn) mn = v;
+    if (v > mx) mx = v;
+  }
+  const outlierIndices = [];
+  for (let i = 0; i < nInput; i++) {
+    if (inlierMask[i] === 0 && typeof values[i] === "number" && Number.isFinite(values[i])) outlierIndices.push(i);
+  }
+  const validTotal = activeIndices.length;
+
+  return {
+    algorithm: "robust-chauvenet-rejection",
+    mode,
+    scaleEstimator,
+    nInput,
+    nonFiniteCount,
+    nInliers: current.length,
+    nOutliers: outlierIndices.length,
+    outlierFraction: validTotal > 0 ? Number((outlierIndices.length / validTotal).toFixed(6)) : 0,
+    iterations,
+    converged,
+    location: Number(location.toFixed(6)),
+    scale: Number(scale.toFixed(6)),
+    inlierMean: current.length > 0 ? Number((sum / current.length).toFixed(6)) : null,
+    inlierMin: current.length > 0 ? Number(mn.toFixed(6)) : null,
+    inlierMax: current.length > 0 ? Number(mx.toFixed(6)) : null,
+    inlierMask,
+    outlierIndices,
+  };
+}
+
+/**
+ * Glare- and dust-resistant dark/light reflectance estimator using Robust Chauvenet
+ * Rejection separately on dark ink and light paper clusters (non-certification diagnostic).
+ */
+function robustReflectanceBounds(pixels, width, height, {
+  linearInput = false,
+  invertLuminance = false,
+  inkMask = null,
+  maxClusterSamples = 16384,
+} = {}) {
+  const isTyped = pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray || pixels instanceof Float32Array;
+  if (!isTyped || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 || width * height > 4_000_000) {
+    throw new Error("INVALID_ARTWORK_INPUT");
+  }
+  const total = width * height;
+  const isRgba = !linearInput && pixels.length === total * 4;
+  if (!isRgba && pixels.length !== total) throw new Error("INVALID_ARTWORK_INPUT");
+
+  let lin;
+  let mask = inkMask;
+  if (linearInput) {
+    lin = pixels;
+  } else {
+    lin = new Float32Array(total);
+    const hist = new Uint32Array(256);
+    const grayInk = new Uint8Array(total);
+    for (let i = 0, p = 0; i < total; i++, p += isRgba ? 4 : 1) {
+      if (isRgba) {
+        const r = pixels[p], g = pixels[p + 1], b = pixels[p + 2];
+        const lum = (r + (g << 1) + b) >> 2;
+        grayInk[i] = 255 - lum;
+        lin[i] = srgbToLinear(r);
+      } else {
+        const v = pixels[p];
+        grayInk[i] = invertLuminance ? 255 - v : v;
+        lin[i] = srgbToLinear(invertLuminance ? v : 255 - v);
+      }
+      hist[grayInk[i]]++;
+    }
+    if (!mask) {
+      const thr = otsuThreshold(hist, total);
+      mask = new Uint8Array(total);
+      for (let i = 0; i < total; i++) mask[i] = grayInk[i] > thr ? 255 : 0;
+    }
+  }
+
+  if (!mask) {
+    const sortedLin = Float32Array.from(lin).sort();
+    const mid = _artSortedMedian(sortedLin);
+    mask = new Uint8Array(total);
+    for (let i = 0; i < total; i++) mask[i] = lin[i] < mid ? 255 : 0;
+  }
+
+  const stride = Math.max(1, Math.floor(total / (maxClusterSamples * 2)));
+  const darkVals = [];
+  const lightVals = [];
+  for (let i = 0; i < total; i += stride) {
+    if (mask[i] > 0) darkVals.push(lin[i]);
+    else lightVals.push(lin[i]);
+  }
+
+  const darkRcr = darkVals.length >= 3
+    ? robustChauvenetFilter(darkVals, { mode: "two_sided" })
+    : null;
+  const lightRcr = lightVals.length >= 3
+    ? robustChauvenetFilter(lightVals, { mode: "two_sided" })
+    : null;
+
+  const meanOf = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+  const darkMean = darkRcr?.inlierMean ?? meanOf(darkVals);
+  const lightMean = lightRcr?.inlierMean ?? meanOf(lightVals);
+
+  let rMinRobust = 0;
+  let rMaxRobust = 0;
+  if (darkMean != null && lightMean != null) {
+    rMinRobust = darkMean;
+    rMaxRobust = lightMean;
+  } else if (lightMean != null) {
+    // No ink pixels present (e.g. blank white image) -> 0 symbol contrast
+    rMinRobust = lightMean;
+    rMaxRobust = lightMean;
+  } else if (darkMean != null) {
+    // No paper pixels present (solid dark image) -> 0 symbol contrast
+    rMinRobust = darkMean;
+    rMaxRobust = darkMean;
+  }
+  const symbolContrastRobust = Math.max(0, rMaxRobust - rMinRobust);
+  const totalSampled = darkVals.length + lightVals.length;
+  const totalOutliers = (darkRcr?.nOutliers ?? 0) + (lightRcr?.nOutliers ?? 0);
+
+  return {
+    algorithm: "rcr-reflectance-bounds",
+    model: ARTWORK_MODEL,
+    rMinRobust: Number(rMinRobust.toFixed(4)),
+    rMaxRobust: Number(rMaxRobust.toFixed(4)),
+    symbolContrastRobust: Number(symbolContrastRobust.toFixed(4)),
+    symbolContrastRobustPct: Number((symbolContrastRobust * 100).toFixed(2)),
+    darkSampled: darkVals.length,
+    lightSampled: lightVals.length,
+    darkOutliersRejected: darkRcr?.nOutliers ?? 0,
+    lightOutliersRejected: lightRcr?.nOutliers ?? 0,
+    outlierFraction: totalSampled > 0 ? Number((totalOutliers / totalSampled).toFixed(6)) : 0,
+    predicted: true,
+    isIsoGrade: false,
+    isCertification: false,
+    means: "Robust Chauvenet Rejection reflectance profile separating specular glare and dust outliers; diagnostic heuristic separate from strict ISO/IEC 15415/15416 percentile formulas.",
   };
 }
 
@@ -7827,6 +8182,8 @@ async function runVisionCascadeCore({
   phases = [0, 0.25, 0.5, 0.75],
   binarizationVote = false,
   binarizeOptions = null,
+  deconvolve1D = false,
+  radonOrientation = false,
   recordAttempts = false,
   faultHook = null,
 } = {}) {
@@ -7995,6 +8352,54 @@ async function runVisionCascadeCore({
       pushAttempt("tier2_angular_fan", "no_read", t2Fan?.code ?? "NO_READ");
     } else {
       pushAttempt("tier2_angular_fan", "skipped_budget", "BUDGET_EXHAUSTED");
+    }
+
+    // Opt-in Tier 2.5a: Glare-resistant Modified Radon orientation rescue (for steep tilts > 14 deg or glare)
+    if (radonOrientation && elapsed() < budgetMs) {
+      const orient = estimateOrientationRadon(gray, width, height);
+      if (orient && orient.confidence >= 1.5) {
+        const a0 = orient.scanlineAngleDeg;
+        const focusedAngles = [a0, a0 - 1, a0 + 1, a0 - 2, a0 + 2, a0 - 3, a0 + 3];
+        const t2Radon = decode1DAngularFan(gray, width, height, {
+          invertLuminance,
+          minAgreement,
+          angles: focusedAngles,
+          cyFractions: [0.5, 0.42, 0.58, 0.35, 0.65],
+        });
+        if (allowed(t2Radon)) {
+          pushAttempt("tier2_5_radon_orientation", t2Radon.ambiguous ? "ambiguous" : "accepted", t2Radon.code ?? "OK", {
+            estimatedAngleDeg: a0,
+          });
+          return finishCandidate({
+            ...t2Radon,
+            tier: 2.5,
+            decoder: "bqa-radon-orientation-tier2.5",
+            radonOrientation: orient,
+          }, "tier2_5_radon_orientation");
+        }
+      }
+      pushAttempt("tier2_5_radon_orientation", "no_read", "NO_READ");
+    }
+
+    // Opt-in Tier 2.5b: Regularized 1D Richardson-Lucy scanline deconvolution (gated by Blur Gate)
+    if (deconvolve1D && blurMetrics?.shouldInvokeDeblur && elapsed() < budgetMs) {
+      if (width > MAX_DECONVOLVE_LEN) {
+        pushAttempt("tier2_5_rl_deconvolve", "skipped_limit", "DECONVOLVE_SIGNAL_LIMIT_EXCEEDED");
+      } else {
+        const rlHit = decode1DWithDeconvolution(gray, width, height, {
+          invertLuminance,
+          minAgreement,
+          remainingMs: () => budgetMs - elapsed(),
+        });
+        if (allowed(rlHit)) {
+          pushAttempt("tier2_5_rl_deconvolve", rlHit.ambiguous ? "ambiguous" : "accepted", rlHit.code ?? "OK", {
+            psfType: rlHit.psfType ?? null,
+            blurRadiusPx: rlHit.blurRadiusPx ?? null,
+          });
+          return finishCandidate(rlHit, "tier2_5_rl_deconvolve");
+        }
+        pushAttempt("tier2_5_rl_deconvolve", "no_read", rlHit?.code ?? "NO_READ");
+      }
     }
   }
 
@@ -8189,6 +8594,840 @@ async function runVisionCascade(options = {}) {
 /** Convenience wrapper for the opt-in closed-set gate. */
 async function readClosedSet({ gray, width, height, approvedDigests, ...options } = {}) {
   return runVisionCascade({ ...options, gray, width, height, closedSet: approvedDigests });
+}
+
+// --- 7. v0.6.0 Opt-in DONUTS 1D Sub-Pixel Registration, Hybrid Lucky Stacking, 1D RL Deconvolution & Modified Radon ---
+
+const MAX_LUCKY_FRAMES = 64;
+const MAX_DECONVOLVE_LEN = 16_384;
+
+function _visCheckGray(gray, width, height) {
+  const validBuf = gray instanceof Uint8Array || gray instanceof Uint8ClampedArray || gray instanceof Float32Array;
+  if (!validBuf || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width < 1 || height < 1 || width * height > 4_000_000 || gray.length !== width * height) {
+    throw new Error("INVALID_DECODE_INPUT");
+  }
+}
+
+function _visCorrelate1D(ref, tgt, maxShift) {
+  const n = ref.length;
+  const lim = Math.max(0, Math.min(maxShift, Math.floor(n / 2) - 2));
+  let refMean = 0;
+  let tgtMean = 0;
+  for (let i = 0; i < n; i++) {
+    refMean += ref[i];
+    tgtMean += tgt[i];
+  }
+  refMean /= n;
+  tgtMean /= n;
+
+  let refVar = 0;
+  let tgtVar = 0;
+  for (let i = 0; i < n; i++) {
+    const dr = ref[i] - refMean;
+    const dt = tgt[i] - tgtMean;
+    refVar += dr * dr;
+    tgtVar += dt * dt;
+  }
+  if (refVar < 1e-9 || tgtVar < 1e-9) {
+    return { shift: 0, integerShift: 0, corr: 1, constantAxis: true };
+  }
+
+  const shifts = 2 * lim + 1;
+  const corrs = new Float64Array(shifts);
+  let bestK = lim;
+  let bestC = -Infinity;
+
+  for (let s = -lim; s <= lim; s++) {
+    const start = s < 0 ? -s : 0;
+    const end = s > 0 ? n - s : n;
+    let sumR = 0;
+    let sumT = 0;
+    const len = end - start;
+    if (len < 4) {
+      corrs[s + lim] = -1;
+      continue;
+    }
+    for (let i = start; i < end; i++) {
+      sumR += ref[i];
+      sumT += tgt[i + s];
+    }
+    const mR = sumR / len;
+    const mT = sumT / len;
+    let num = 0;
+    let dR = 0;
+    let dT = 0;
+    for (let i = start; i < end; i++) {
+      const a = ref[i] - mR;
+      const b = tgt[i + s] - mT;
+      num += a * b;
+      dR += a * a;
+      dT += b * b;
+    }
+    const c = (dR > 1e-12 && dT > 1e-12) ? num / Math.sqrt(dR * dT) : 0;
+    corrs[s + lim] = c;
+    if (c > bestC) {
+      bestC = c;
+      bestK = s + lim;
+    }
+  }
+
+  const intShift = bestK - lim;
+  let sub = 0;
+  if (bestK > 0 && bestK < shifts - 1) {
+    const cL = corrs[bestK - 1];
+    const c0 = corrs[bestK];
+    const cR = corrs[bestK + 1];
+    const denom = 2 * (cL - 2 * c0 + cR);
+    if (Math.abs(denom) > 1e-12) {
+      sub = Math.max(-0.5, Math.min(0.5, (cL - cR) / denom));
+    }
+  }
+  return {
+    shift: Number((intShift + sub).toFixed(4)),
+    integerShift: intShift,
+    corr: Number(Math.max(-1, Math.min(1, bestC)).toFixed(6)),
+    constantAxis: false,
+  };
+}
+
+/**
+ * DONUTS-style 1D collapsed X/Y projection sub-pixel shift estimator
+ * (McCormac et al. 2013 arXiv:1304.2405; Feng et al. 2018 arXiv:1804.00174).
+ *
+ * Convention: a feature at (x, y) in `refGray` located at (x + dx, y + dy) in
+ * `targetGray` reports `(dx, dy)` so sampling `targetGray(x + dx, y + dy)` aligns
+ * `targetGray` back onto `refGray`.
+ */
+function estimateShift1DProjection(refGray, targetGray, width, height, {
+  maxShiftX = null,
+  maxShiftY = null,
+  edgeMargin = 0.05,
+} = {}) {
+  _visCheckGray(refGray, width, height);
+  _visCheckGray(targetGray, width, height);
+  if (width < 4 || height < 4) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(edgeMargin) || edgeMargin < 0 || edgeMargin >= 0.4) {
+    throw new Error("INVALID_DECODE_INPUT");
+  }
+  const limX = maxShiftX != null ? Math.floor(maxShiftX) : Math.min(32, Math.floor(width / 4));
+  const limY = maxShiftY != null ? Math.floor(maxShiftY) : Math.min(32, Math.floor(height / 4));
+  if (!Number.isFinite(limX) || limX < 0 || !Number.isFinite(limY) || limY < 0) {
+    throw new Error("INVALID_DECODE_INPUT");
+  }
+
+  const x0 = Math.min(Math.floor(width * edgeMargin), Math.floor((width - 4) / 2));
+  const x1 = width - x0;
+  const y0 = Math.min(Math.floor(height * edgeMargin), Math.floor((height - 4) / 2));
+  const y1 = height - y0;
+  const spanW = x1 - x0;
+  const spanH = y1 - y0;
+
+  const refX = new Float64Array(spanW);
+  const tgtX = new Float64Array(spanW);
+  const refY = new Float64Array(spanH);
+  const tgtY = new Float64Array(spanH);
+
+  for (let y = y0; y < y1; y++) {
+    const rowOff = y * width;
+    let rSum = 0;
+    let tSum = 0;
+    for (let x = x0; x < x1; x++) {
+      const rv = refGray[rowOff + x];
+      const tv = targetGray[rowOff + x];
+      refX[x - x0] += rv;
+      tgtX[x - x0] += tv;
+      rSum += rv;
+      tSum += tv;
+    }
+    refY[y - y0] = rSum / spanW;
+    tgtY[y - y0] = tSum / spanW;
+  }
+  for (let x = 0; x < spanW; x++) {
+    refX[x] /= spanH;
+    tgtX[x] /= spanH;
+  }
+
+  const rx = _visCorrelate1D(refX, tgtX, limX);
+  const ry = _visCorrelate1D(refY, tgtY, limY);
+  return {
+    algorithm: "donuts-1d-projection-subpixel",
+    dx: rx.shift,
+    dy: ry.shift,
+    integerDx: rx.integerShift,
+    integerDy: ry.integerShift,
+    corrX: rx.corr,
+    corrY: ry.corr,
+    constantAxisX: rx.constantAxis,
+    constantAxisY: ry.constantAxis,
+    confidence: Number(Math.min(rx.corr, ry.corr).toFixed(6)),
+    complexity: "O(W*H + (W+H)*maxShift)",
+  };
+}
+
+function _visToUint8Copy(gray) {
+  if (gray instanceof Uint8Array || gray instanceof Uint8ClampedArray) return Uint8Array.from(gray);
+  const out = new Uint8Array(gray.length);
+  for (let i = 0; i < gray.length; i++) {
+    const v = gray[i];
+    if (!Number.isFinite(v)) throw new Error("INVALID_DECODE_INPUT");
+    out[i] = Math.max(0, Math.min(255, Math.round(v)));
+  }
+  return out;
+}
+
+function _visShiftBilinear(gray, width, height, dx, dy) {
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return _visToUint8Copy(gray);
+  const out = new Uint8Array(width * height);
+  const wm1 = width - 1;
+  const hm1 = height - 1;
+  for (let y = 0; y < height; y++) {
+    const sy = y + dy;
+    const y0 = Math.floor(sy);
+    const fy = sy - y0;
+    const cy0 = y0 < 0 ? 0 : (y0 > hm1 ? hm1 : y0);
+    const cy1 = y0 + 1 < 0 ? 0 : (y0 + 1 > hm1 ? hm1 : y0 + 1);
+    const r0 = cy0 * width;
+    const r1 = cy1 * width;
+    const rowOut = y * width;
+    for (let x = 0; x < width; x++) {
+      const sx = x + dx;
+      const x0 = Math.floor(sx);
+      const fx = sx - x0;
+      const cx0 = x0 < 0 ? 0 : (x0 > wm1 ? wm1 : x0);
+      const cx1 = x0 + 1 < 0 ? 0 : (x0 + 1 > wm1 ? wm1 : x0 + 1);
+      const top = gray[r0 + cx0] * (1 - fx) + gray[r0 + cx1] * fx;
+      const bot = gray[r1 + cx0] * (1 - fx) + gray[r1 + cx1] * fx;
+      out[rowOut + x] = Math.max(0, Math.min(255, Math.round(top * (1 - fy) + bot * fy)));
+    }
+  }
+  return out;
+}
+
+/**
+ * Hybrid Lucky Imaging multi-frame burst stacking (Wang, Li & Zhang 2020 arXiv:2012.05480;
+ * McCormac et al. 2013 arXiv:1304.2405).
+ * Ranks burst frames by glare-penalized Laplacian sharpness, sub-pixel aligns the top
+ * frames via DONUTS 1D projections, and combines them with pixel-wise median (default)
+ * or trimmed/arithmetic mean to suppress motion blur, transient glare, and read noise.
+ */
+function luckyStackFrames(frames, {
+  keepFraction = 0.5,
+  topK = null,
+  combine = "median",
+  align = true,
+  maxShift = 16,
+  minCorrelation = 0.3,
+} = {}) {
+  if (!Array.isArray(frames) || frames.length === 0) throw new Error("INVALID_DECODE_INPUT");
+  if (frames.length > MAX_LUCKY_FRAMES) throw new Error("LUCKY_STACK_FRAME_LIMIT_EXCEEDED");
+  if (!["median", "mean", "trimmed_mean"].includes(combine)) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(keepFraction) || !(keepFraction > 0 && keepFraction <= 1)) throw new Error("INVALID_DECODE_INPUT");
+  if (topK != null && (!Number.isSafeInteger(topK) || topK < 1)) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(minCorrelation) || minCorrelation < -1 || minCorrelation > 1) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(maxShift) || maxShift < 0) throw new Error("INVALID_DECODE_INPUT");
+
+  const width = frames[0]?.width;
+  const height = frames[0]?.height;
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (!f || f.width !== width || f.height !== height) throw new Error("INVALID_DECODE_INPUT");
+    _visCheckGray(f.gray, f.width, f.height);
+  }
+  if (align && frames.length > 1 && (width < 4 || height < 4)) throw new Error("INVALID_DECODE_INPUT");
+
+  const scored = frames.map((f, idx) => {
+    const bm = computeBlurMetrics(f.gray, width, height);
+    const baseSharp = Math.min(bm.laplacianVariance, bm.horizontalLaplacianVariance);
+    const glarePenalty = Math.max(0.05, 1 - bm.glareRatio * 2);
+    return {
+      index: idx,
+      sharpnessScore: Number((baseSharp * glarePenalty).toFixed(4)),
+      laplacianVariance: bm.laplacianVariance,
+      glareRatio: bm.glareRatio,
+      blurState: bm.blurState,
+    };
+  });
+
+  const ranked = scored.slice().sort((a, b) => b.sharpnessScore - a.sharpnessScore || a.index - b.index);
+  const kTarget = Math.max(1, Math.min(frames.length, topK ?? Math.ceil(frames.length * keepFraction)));
+  const chosen = ranked.slice(0, kTarget);
+  const referenceIndex = chosen[0].index;
+  const refGray = frames[referenceIndex].gray;
+
+  const alignedBuffers = [_visToUint8Copy(refGray)];
+  const selectedIndices = [referenceIndex];
+  const rejectedIndices = [];
+  const shifts = [{ index: referenceIndex, dx: 0, dy: 0, corrX: 1, corrY: 1, kept: true }];
+
+  for (let c = 1; c < chosen.length; c++) {
+    const idx = chosen[c].index;
+    const fGray = frames[idx].gray;
+    if (!align) {
+      alignedBuffers.push(_visToUint8Copy(fGray));
+      selectedIndices.push(idx);
+      shifts.push({ index: idx, dx: 0, dy: 0, corrX: 1, corrY: 1, kept: true });
+      continue;
+    }
+    const sh = estimateShift1DProjection(refGray, fGray, width, height, {
+      maxShiftX: maxShift,
+      maxShiftY: maxShift,
+    });
+    const xOk = sh.constantAxisX || sh.corrX >= minCorrelation;
+    const yOk = sh.constantAxisY || sh.corrY >= minCorrelation;
+    if (!(xOk && yOk)) {
+      rejectedIndices.push(idx);
+      shifts.push({ index: idx, dx: sh.dx, dy: sh.dy, corrX: sh.corrX, corrY: sh.corrY, kept: false });
+      continue;
+    }
+    const useDx = sh.constantAxisX ? 0 : sh.dx;
+    const useDy = sh.constantAxisY ? 0 : sh.dy;
+    alignedBuffers.push(_visShiftBilinear(fGray, width, height, useDx, useDy));
+    selectedIndices.push(idx);
+    shifts.push({ index: idx, dx: useDx, dy: useDy, corrX: sh.corrX, corrY: sh.corrY, kept: true });
+  }
+
+  for (let c = kTarget; c < ranked.length; c++) {
+    rejectedIndices.push(ranked[c].index);
+  }
+
+  const total = width * height;
+  const m = alignedBuffers.length;
+  const out = new Uint8Array(total);
+  if (m === 1) {
+    out.set(alignedBuffers[0]);
+  } else if (combine === "mean") {
+    for (let p = 0; p < total; p++) {
+      let s = 0;
+      for (let k = 0; k < m; k++) s += alignedBuffers[k][p];
+      out[p] = Math.round(s / m);
+    }
+  } else {
+    const scratch = new Uint8Array(m);
+    const mid = m >> 1;
+    const trim = combine === "trimmed_mean" && m >= 4 ? Math.max(1, Math.floor(m * 0.2)) : 0;
+    for (let p = 0; p < total; p++) {
+      for (let k = 0; k < m; k++) scratch[k] = alignedBuffers[k][p];
+      // Fast in-place insertion sort for small m <= 64 (zero GC allocations)
+      for (let i = 1; i < m; i++) {
+        const key = scratch[i];
+        let j = i - 1;
+        while (j >= 0 && scratch[j] > key) {
+          scratch[j + 1] = scratch[j];
+          j--;
+        }
+        scratch[j + 1] = key;
+      }
+      if (combine === "median") {
+        out[p] = (m & 1) === 1 ? scratch[mid] : Math.round(0.5 * (scratch[mid - 1] + scratch[mid]));
+      } else {
+        let s = 0;
+        const cnt = m - 2 * trim;
+        for (let i = trim; i < m - trim; i++) s += scratch[i];
+        out[p] = Math.round(s / cnt);
+      }
+    }
+  }
+
+  return {
+    algorithm: "hybrid-lucky-imaging-stack",
+    width,
+    height,
+    gray: out,
+    frameCount: frames.length,
+    stackedCount: m,
+    referenceIndex,
+    selectedIndices,
+    rejectedIndices,
+    combine,
+    shifts,
+    sharpnessScores: scored,
+    claimType: "multi_frame_stacked_bytes",
+    isIsoGrade: false,
+    isCertification: false,
+    means: "Multi-frame lucky-imaging shift-and-add stack suppressing transient glare, handshake blur, and read noise; distinct from single-frame verification.",
+  };
+}
+
+function _visBuild1DPsf(psfType, blurRadiusPx) {
+  if (psfType === "box") {
+    const half = blurRadiusPx;
+    const r = Math.max(1, Math.ceil(half));
+    const k = new Float64Array(2 * r + 1);
+    let sum = 0;
+    for (let d = -r; d <= r; d++) {
+      const ad = Math.abs(d);
+      let w = 0;
+      if (ad + 0.5 <= half) w = 1;
+      else if (ad - 0.5 < half) w = Math.max(0, half - (ad - 0.5));
+      k[d + r] = w;
+      sum += w;
+    }
+    if (sum <= 0) {
+      k[r] = 1;
+      return { kernel: k, radius: r };
+    }
+    for (let i = 0; i < k.length; i++) k[i] /= sum;
+    return { kernel: k, radius: r };
+  }
+  const sigma = blurRadiusPx;
+  const r = Math.max(1, Math.ceil(2.5 * sigma));
+  const k = new Float64Array(2 * r + 1);
+  const denom = 2 * sigma * sigma;
+  let sum = 0;
+  for (let d = -r; d <= r; d++) {
+    const w = Math.exp(-(d * d) / denom);
+    k[d + r] = w;
+    sum += w;
+  }
+  for (let i = 0; i < k.length; i++) k[i] /= sum;
+  return { kernel: k, radius: r };
+}
+
+function _visConvolve1DClamp(src, kernel, radius, out) {
+  const n = src.length;
+  const nm1 = n - 1;
+  for (let i = 0; i < n; i++) {
+    let acc = 0;
+    for (let d = -radius; d <= radius; d++) {
+      const idx = i + d;
+      const c = idx < 0 ? 0 : (idx > nm1 ? nm1 : idx);
+      acc += src[c] * kernel[d + radius];
+    }
+    out[i] = acc;
+  }
+}
+
+/**
+ * Pure-JS regularized 1D Richardson-Lucy Bayesian iterative deconvolution
+ * (Li et al. 2019 arXiv:1905.07096; Hendrix et al. 2024 arXiv:2411.00991)
+ * for recovering motion-blurred or defocused 1D linear barcode scanlines.
+ */
+function deconvolve1DScanline(signal, {
+  psfType = "gaussian",
+  blurRadiusPx = 1.5,
+  maxIterations = 10,
+  regularization = 0.02,
+  convergenceTol = 1e-3,
+} = {}) {
+  const isTyped = ArrayBuffer.isView(signal) && !(signal instanceof DataView);
+  if (!Array.isArray(signal) && !isTyped) throw new Error("INVALID_DECODE_INPUT");
+  const n = signal.length;
+  if (n < 16) throw new Error("INVALID_DECODE_INPUT");
+  if (n > MAX_DECONVOLVE_LEN) throw new Error("DECONVOLVE_SIGNAL_LIMIT_EXCEEDED");
+  if (!["gaussian", "box"].includes(psfType)) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(blurRadiusPx) || blurRadiusPx < 0.25 || blurRadiusPx > 12) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isSafeInteger(maxIterations) || maxIterations < 1 || maxIterations > 40) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(regularization) || regularization < 0 || regularization > 0.5) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(convergenceTol) || convergenceTol < 0 || convergenceTol > 0.1) throw new Error("INVALID_DECODE_INPUT");
+
+  let minV = Infinity;
+  let maxV = -Infinity;
+  const raw = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = Number(signal[i]);
+    if (!Number.isFinite(v)) throw new Error("INVALID_DECODE_INPUT");
+    raw[i] = v;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+
+  const contrastBefore = maxV - minV;
+  const upperClamp = maxV <= 1 && minV >= 0 ? 1 : 255;
+  if (contrastBefore < 1e-6) {
+    return {
+      algorithm: "bayesian-regularized-1d-richardson-lucy",
+      line: Float32Array.from(raw),
+      iterationsRun: 0,
+      converged: true,
+      psfType,
+      blurRadiusPx,
+      regularization,
+      residualL1: 0,
+      contrastBefore: 0,
+      contrastAfter: 0,
+    };
+  }
+
+  const { kernel, radius } = _visBuild1DPsf(psfType, blurRadiusPx);
+  const floor = 1.0;
+  const yPos = new Float64Array(n);
+  const xCur = new Float64Array(n);
+  const xNext = new Float64Array(n);
+  const yHat = new Float64Array(n);
+  const ratio = new Float64Array(n);
+  const corr = new Float64Array(n);
+
+  let yNorm1 = 0;
+  for (let i = 0; i < n; i++) {
+    const vp = raw[i] - minV + floor;
+    yPos[i] = vp;
+    xCur[i] = vp;
+    yNorm1 += vp;
+  }
+
+  const tvEps = Math.max(1e-3, contrastBefore * 0.02);
+  let iterationsRun = 0;
+  let converged = false;
+
+  for (let it = 0; it < maxIterations; it++) {
+    iterationsRun = it + 1;
+    _visConvolve1DClamp(xCur, kernel, radius, yHat);
+    for (let i = 0; i < n; i++) {
+      ratio[i] = yPos[i] / Math.max(yHat[i], 1e-9);
+    }
+    _visConvolve1DClamp(ratio, kernel, radius, corr);
+
+    let delta1 = 0;
+    let xNorm1 = 0;
+    for (let i = 0; i < n; i++) {
+      let regDenom = 1;
+      if (regularization > 0) {
+        const leftDiff = i > 0 ? xCur[i] - xCur[i - 1] : 0;
+        const rightDiff = i + 1 < n ? xCur[i] - xCur[i + 1] : 0;
+        const div = (leftDiff / Math.hypot(leftDiff, tvEps)) + (rightDiff / Math.hypot(rightDiff, tvEps));
+        regDenom = Math.max(0.5, Math.min(2.0, 1 + regularization * div));
+      }
+      const nextVal = Math.max(1e-6, Math.min(contrastBefore + floor + upperClamp, (xCur[i] * corr[i]) / regDenom));
+      xNext[i] = nextVal;
+      delta1 += Math.abs(nextVal - xCur[i]);
+      xNorm1 += xCur[i];
+    }
+    xCur.set(xNext);
+    if (xNorm1 > 0 && (delta1 / xNorm1) < convergenceTol) {
+      converged = true;
+      break;
+    }
+  }
+
+  _visConvolve1DClamp(xCur, kernel, radius, yHat);
+  let res1 = 0;
+  for (let i = 0; i < n; i++) res1 += Math.abs(yHat[i] - yPos[i]);
+
+  const out = new Float32Array(n);
+  let outMin = Infinity;
+  let outMax = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const v = Math.max(0, Math.min(upperClamp, xCur[i] - floor + minV));
+    out[i] = v;
+    if (v < outMin) outMin = v;
+    if (v > outMax) outMax = v;
+  }
+
+  return {
+    algorithm: "bayesian-regularized-1d-richardson-lucy",
+    line: out,
+    iterationsRun,
+    converged,
+    psfType,
+    blurRadiusPx,
+    regularization,
+    residualL1: Number((res1 / Math.max(1e-9, yNorm1)).toFixed(6)),
+    contrastBefore: Number(contrastBefore.toFixed(4)),
+    contrastAfter: Number((outMax - outMin).toFixed(4)),
+  };
+}
+
+function decode1DWithDeconvolution(gray, width, height, {
+  invertLuminance = false,
+  allowReverse = true,
+  minAgreement = 2,
+  edgeMarginRatio = 0.02,
+  rowFractions = [0.5, 0.42, 0.58, 0.34, 0.66],
+  remainingMs = () => Infinity,
+} = {}) {
+  const minX = width * edgeMarginRatio;
+  const maxX = width * (1 - edgeMarginRatio);
+  const candidates = [
+    { psfType: "box", blurRadiusPx: 1.5, maxIterations: 12 },
+    { psfType: "box", blurRadiusPx: 2.5, maxIterations: 15 },
+    { psfType: "gaussian", blurRadiusPx: 1.5, maxIterations: 12 },
+    { psfType: "gaussian", blurRadiusPx: 2.5, maxIterations: 15 },
+  ];
+
+  for (const cfg of candidates) {
+    if (remainingMs() <= 2) break;
+    const votes = new Map();
+    for (const frac of rowFractions) {
+      if (remainingMs() <= 2) break;
+      const ry = Math.floor(height * frac);
+      if (ry < 0 || ry >= height) continue;
+      const rawRow = gray.subarray(ry * width, (ry + 1) * width);
+      const deconv = deconvolve1DScanline(rawRow, {
+        psfType: cfg.psfType,
+        blurRadiusPx: cfg.blurRadiusPx,
+        maxIterations: cfg.maxIterations,
+        regularization: 0.02,
+      });
+      const { edges } = extractSubpixelEdgesFromLine(deconv.line, { invertLuminance, adaptiveThreshold: true });
+      const hit = decodeCode128EdgesTDistance(edges, { allowReverse });
+      if (!hit) continue;
+      if (hit.x0 < minX || hit.x1 > maxX) continue;
+      if (detectSideBySideCollision(edges, hit, allowReverse)) {
+        return { ok: false, ambiguous: true, code: "AMBIGUOUS_MULTI_BARCODE", tier: 2.5 };
+      }
+      const key = `${hit.kind}:${hit.text}`;
+      const entry = votes.get(key) ?? { count: 0, hit, rows: [] };
+      entry.count++;
+      entry.rows.push(ry);
+      votes.set(key, entry);
+      if (votes.size > 1) {
+        return { ok: false, ambiguous: true, code: "AMBIGUOUS_MULTI_BARCODE", tier: 2.5 };
+      }
+      if (entry.count >= minAgreement) {
+        return {
+          ok: true,
+          ambiguous: false,
+          tier: 2.5,
+          kind: entry.hit.kind,
+          text: entry.hit.text,
+          bytes: entry.hit.bytes,
+          reversed: entry.hit.reversed,
+          agreedRows: entry.rows,
+          psfType: cfg.psfType,
+          blurRadiusPx: cfg.blurRadiusPx,
+          decoder: "bqa-rl-deconvolve-tier2.5",
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Glare-resistant Modified Radon Transform orientation estimator
+ * (conceptually informed by Stark et al. 2026 arXiv:2602.17816).
+ *
+ * Uses local mean subtraction + Robust Chauvenet / winsorized outlier suppression
+ * + length-normalized Radon line projection gradient energy to estimate 1D bar /
+ * 2D finder orientation within sub-degree accuracy even under bright specular glare.
+ * Returns `scanlineAngleDeg` in (-90, 90] matching `sampleRotatedScanline()`.
+ */
+function estimateOrientationRadon(gray, width, height, {
+  coarseStepDeg = 3,
+  fineStepDeg = 0.5,
+  maxWorkSide = 160,
+  glareClipSigma = 3.0,
+} = {}) {
+  _visCheckGray(gray, width, height);
+  if (!Number.isFinite(coarseStepDeg) || coarseStepDeg < 0.5 || coarseStepDeg > 30) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(fineStepDeg) || fineStepDeg < 0.05 || fineStepDeg > coarseStepDeg) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isSafeInteger(maxWorkSide) || maxWorkSide < 16 || maxWorkSide > 512) throw new Error("INVALID_DECODE_INPUT");
+  if (!Number.isFinite(glareClipSigma) || glareClipSigma <= 0) throw new Error("INVALID_DECODE_INPUT");
+
+  // Downsample proportionally when frame exceeds maxWorkSide so Radon stays < 10 ms
+  const maxDim = Math.max(width, height);
+  const scale = maxDim > maxWorkSide ? maxWorkSide / maxDim : 1;
+  const w = Math.max(8, Math.round(width * scale));
+  const h = Math.max(8, Math.round(height * scale));
+  const work = new Float32Array(w * h);
+  if (scale === 1) {
+    for (let i = 0; i < w * h; i++) work[i] = gray[i];
+  } else {
+    for (let y = 0; y < h; y++) {
+      const sy = Math.min(height - 1, Math.floor((y + 0.5) / scale));
+      const srcRow = sy * width;
+      const dstRow = y * w;
+      for (let x = 0; x < w; x++) {
+        const sx = Math.min(width - 1, Math.floor((x + 0.5) / scale));
+        work[dstRow + x] = gray[srcRow + sx];
+      }
+    }
+  }
+
+  // Local box-mean high-pass removes smooth specular glare domes while keeping barcode bars crisp
+  const localRad = Math.max(5, Math.round(Math.min(w, h) * 0.10));
+  const integral = integralImage(work, w, h);
+  const total = w * h;
+  const hp = new Float32Array(total);
+  const nonZeroAbs = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      const v = work[idx] - boxMeanAt(integral, w, h, x, y, localRad);
+      hp[idx] = v;
+      if (Math.abs(v) > 2) nonZeroAbs.push(Math.abs(v));
+    }
+  }
+
+  // Robust outlier clipping on high-pass amplitudes (Modified Radon glare/spike suppression)
+  let clipLim = Infinity;
+  let clippedCount = 0;
+  if (nonZeroAbs.length >= 16) {
+    const rcr = robustChauvenetFilter(nonZeroAbs, { mode: "upper", maxIterations: 8 });
+    if (rcr.location != null && rcr.scale != null && rcr.scale > 1e-6) {
+      clipLim = Math.max(25, rcr.location + glareClipSigma * rcr.scale);
+    }
+  }
+
+  // Circular aperture inscribed around image center eliminates rectangular aspect-ratio angle bias
+  const cx = (w - 1) * 0.5;
+  const cy = (h - 1) * 0.5;
+  const maxR = Math.hypot(cx, cy);
+  const nBins = Math.ceil(2 * maxR) + 3;
+  const binOffset = Math.ceil(maxR) + 1;
+  const binSum = new Float64Array(nBins);
+  const binCnt = new Int32Array(nBins);
+
+  // Build masked active sample list (skipping saturated flat glare cores where work>=250 and |hp|<2)
+  const sampleX = [];
+  const sampleY = [];
+  const sampleV = [];
+  const minDimR = Math.min(cx, cy);
+  const useCircle = Math.max(w, h) / Math.min(w, h) <= 1.35;
+  const r2Lim = minDimR * minDimR;
+
+  for (let y = 1; y < h - 1; y++) {
+    const dy = y - cy;
+    for (let x = 1; x < w - 1; x++) {
+      const dx = x - cx;
+      if (useCircle && (dx * dx + dy * dy) > r2Lim) continue;
+      const idx = y * w + x;
+      let v = hp[idx];
+      if (Math.abs(v) < 1.5) {
+        // Uniform background quiet-zone or washed-out saturated glare plateau: skip without skewing projection means
+        continue;
+      }
+      if (Math.abs(v) > clipLim) {
+        v = v > 0 ? clipLim : -clipLim;
+        clippedCount++;
+      }
+      sampleX.push(dx);
+      sampleY.push(dy);
+      sampleV.push(v);
+    }
+  }
+
+  const mPts = sampleX.length;
+  if (mPts < 16) {
+    return {
+      algorithm: "modified-radon-orientation",
+      scanlineAngleDeg: 0,
+      barAngleDeg: 90,
+      dominantAngleDeg: 0,
+      confidence: 0,
+      peakEnergy: 0,
+      medianEnergy: 0,
+      orthogonalEnergy: 0,
+      orthogonalRatio: 0,
+      glareClippedFraction: total > 0 ? Number((clippedCount / total).toFixed(6)) : 0,
+      isIsoGrade: false,
+      isCertification: false,
+      means: "Modified Radon orientation estimate; insufficient non-saturated contrast pixels.",
+    };
+  }
+
+  const minBinPixels = Math.max(3, Math.floor(Math.min(w, h) * 0.12));
+  const evalAngle = (deg) => {
+    const rad = (deg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    binSum.fill(0);
+    binCnt.fill(0);
+    for (let i = 0; i < mPts; i++) {
+      const b = Math.round(sampleX[i] * c + sampleY[i] * s) + binOffset;
+      if (b >= 0 && b < nBins) {
+        binSum[b] += sampleV[i];
+        binCnt[b]++;
+      }
+    }
+    // Length-normalized 1D projection gradient energy along rho
+    let energy = 0;
+    let pairs = 0;
+    let prevValid = false;
+    let prevMean = 0;
+    for (let b = 0; b < nBins; b++) {
+      if (binCnt[b] >= minBinPixels) {
+        const curMean = binSum[b] / binCnt[b];
+        if (prevValid) {
+          const diff = curMean - prevMean;
+          energy += diff * diff;
+          pairs++;
+        }
+        prevMean = curMean;
+        prevValid = true;
+      } else {
+        prevValid = false;
+      }
+    }
+    return pairs > 0 ? energy / pairs : 0;
+  };
+
+  // Coarse sweep over [-90, 90)
+  const coarseAngles = [];
+  const coarseEnergies = [];
+  let bestCoarseAngle = 0;
+  let bestCoarseEnergy = -1;
+  for (let deg = -90; deg < 90; deg += coarseStepDeg) {
+    const e = evalAngle(deg);
+    coarseAngles.push(deg);
+    coarseEnergies.push(e);
+    if (e > bestCoarseEnergy) {
+      bestCoarseEnergy = e;
+      bestCoarseAngle = deg;
+    }
+  }
+
+  // Fine sweep around coarse peak + 3-point parabolic sub-degree refinement
+  const fineAngles = [];
+  const fineEnergies = [];
+  let bestFineIdx = 0;
+  let bestFineEnergy = -1;
+  for (let deg = bestCoarseAngle - coarseStepDeg; deg <= bestCoarseAngle + coarseStepDeg + 1e-9; deg += fineStepDeg) {
+    const e = evalAngle(deg);
+    if (e > bestFineEnergy) {
+      bestFineEnergy = e;
+      bestFineIdx = fineAngles.length;
+    }
+    fineAngles.push(deg);
+    fineEnergies.push(e);
+  }
+
+  let refinedAngle = fineAngles[bestFineIdx];
+  if (bestFineIdx > 0 && bestFineIdx < fineAngles.length - 1) {
+    const eL = fineEnergies[bestFineIdx - 1];
+    const e0 = fineEnergies[bestFineIdx];
+    const eR = fineEnergies[bestFineIdx + 1];
+    const denom = 2 * (eL - 2 * e0 + eR);
+    if (Math.abs(denom) > 1e-12) {
+      const sub = Math.max(-0.5, Math.min(0.5, (eL - eR) / denom));
+      refinedAngle += sub * fineStepDeg;
+    }
+  }
+
+  // Round first, then normalize strictly into (-90, 90] so -89.996 rounds cleanly to +90 (never -90)
+  refinedAngle = Number(refinedAngle.toFixed(2));
+  while (refinedAngle <= -90) refinedAngle = Number((refinedAngle + 180).toFixed(2));
+  while (refinedAngle > 90) refinedAngle = Number((refinedAngle - 180).toFixed(2));
+  if (Object.is(refinedAngle, -0) || Math.abs(refinedAngle) < 1e-4) refinedAngle = 0;
+
+  let barAngleDeg = Number((refinedAngle + 90).toFixed(2));
+  if (barAngleDeg > 90) barAngleDeg = Number((barAngleDeg - 180).toFixed(2));
+  if (Object.is(barAngleDeg, -0) || Math.abs(barAngleDeg) < 1e-4) barAngleDeg = 0;
+
+  const orthAngle = refinedAngle <= 0 ? refinedAngle + 90 : refinedAngle - 90;
+  const orthogonalEnergy = evalAngle(orthAngle);
+
+  const sortedE = coarseEnergies.slice().sort((a, b) => a - b);
+  const medianEnergy = sortedE[Math.floor(sortedE.length / 2)] || 0;
+  const confidence = medianEnergy > 1e-9 ? bestFineEnergy / medianEnergy : (bestFineEnergy > 0 ? 99 : 0);
+  const orthogonalRatio = bestFineEnergy > 1e-9 ? orthogonalEnergy / bestFineEnergy : 0;
+
+  return {
+    algorithm: "modified-radon-orientation",
+    scanlineAngleDeg: Number(refinedAngle.toFixed(2)),
+    barAngleDeg: Number(barAngleDeg.toFixed(2)),
+    dominantAngleDeg: Number(refinedAngle.toFixed(2)),
+    confidence: Number(confidence.toFixed(4)),
+    peakEnergy: Number(bestFineEnergy.toFixed(4)),
+    medianEnergy: Number(medianEnergy.toFixed(4)),
+    orthogonalEnergy: Number(orthogonalEnergy.toFixed(4)),
+    orthogonalRatio: Number(orthogonalRatio.toFixed(4)),
+    glareClippedFraction: Number((clippedCount / total).toFixed(6)),
+    isIsoGrade: false,
+    isCertification: false,
+    means: "Glare-resistant Modified Radon orientation estimate; `scanlineAngleDeg` aligns directly with `sampleRotatedScanline()`, and high `orthogonalRatio` indicates 2D orthogonal grid structure.",
+  };
 }
 
 // === lib/core/breakdown.mjs ===
@@ -10123,6 +11362,785 @@ function assessStatisticalReadiness({
   };
 }
 
+// --- v0.6.0 Periodic Hardware Defect Detection (GLS / Multi-Instrument GLS / Rare Poisson FAP) & O(N) Burst Segmentation ---
+
+const MAX_PERIODIC_SAMPLES = 20_000;
+const MAX_PERIODIC_FREQUENCIES = 16_384;
+const MAX_LINEAR_BURST_SAMPLES = 200_000;
+
+function _telParseTime(sample) {
+  if (sample == null || typeof sample !== "object") return NaN;
+  if (typeof sample.t === "number") return sample.t;
+  if (typeof sample.timestamp === "number") return sample.timestamp;
+  if (typeof sample.timestamp === "string") {
+    const ms = Date.parse(sample.timestamp);
+    return Number.isFinite(ms) ? ms / 1000 : NaN;
+  }
+  if (typeof sample.index === "number") return sample.index;
+  return NaN;
+}
+
+function _telParseDefectValue(sample) {
+  if (typeof sample === "boolean") return sample ? 0 : 1;
+  if (typeof sample === "number") return sample;
+  if (typeof sample === "string") return sample === "PASS" ? 0 : 1;
+  if (!sample || typeof sample !== "object") return NaN;
+  if (typeof sample.y === "number") return sample.y;
+  if (typeof sample.value === "number") return sample.value;
+  if (typeof sample.failed === "boolean") return sample.failed ? 1 : 0;
+  if (sample.outcome != null) return sample.outcome === "PASS" ? 0 : 1;
+  return NaN;
+}
+
+function _telMedianPositiveStep(times) {
+  const sorted = Float64Array.from(times).sort();
+  const diffs = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const d = sorted[i] - sorted[i - 1];
+    if (d > 1e-12) diffs.push(d);
+  }
+  if (diffs.length === 0) return 0;
+  diffs.sort((a, b) => a - b);
+  return diffs[Math.floor(diffs.length / 2)];
+}
+
+/**
+ * Analytical Chernoff upper bound for a zero-mean signed linear detection statistic
+ * L = sum_i a_i * y_i under independent Poisson null y_i ~ Poisson(lambda_i),
+ * conceptually grounded in Soumagnac et al. (2026, arXiv:2611.05510) to avoid
+ * anti-conservative Gaussian FAP approximations on rare binary/count defects.
+ */
+function _telPoissonLinearChernoffP(a, lambdas, sObs) {
+  let mu = 0;
+  let maxA = -Infinity;
+  for (let i = 0; i < a.length; i++) {
+    mu += lambdas[i] * a[i];
+    if (lambdas[i] > 0 && a[i] > maxA) maxA = a[i];
+  }
+  if (!(sObs > mu + 1e-12) || !(maxA > 0)) return 1;
+  // psi(theta) = sum_i lambda_i * (exp(theta * a_i) - 1) - theta * sObs is strictly convex;
+  // its derivative psi'(theta) = sum_i lambda_i * a_i * exp(theta * a_i) - sObs increases strictly in theta >= 0.
+  const dPsi = (theta) => {
+    let s = -sObs;
+    for (let i = 0; i < a.length; i++) {
+      const li = lambdas[i];
+      if (li <= 0) continue;
+      const ai = a[i];
+      const arg = Math.max(-60, Math.min(60, theta * ai));
+      s += li * ai * Math.exp(arg);
+    }
+    return s;
+  };
+  let lo = 0;
+  const hiMax = Math.min(40, 60 / Math.max(maxA, 1e-6));
+  let hi = Math.min(hiMax, 1);
+  while (hi < hiMax && dPsi(hi) < 0) hi = Math.min(hiMax, hi * 2);
+  for (let iter = 0; iter < 52; iter++) {
+    const mid = (lo + hi) * 0.5;
+    if (dPsi(mid) < 0) lo = mid;
+    else hi = mid;
+  }
+  const theta = (lo + hi) * 0.5;
+  let kVal = 0;
+  for (let i = 0; i < a.length; i++) {
+    const li = lambdas[i];
+    if (li <= 0) continue;
+    const arg = Math.max(-60, Math.min(60, theta * a[i]));
+    kVal += li * Math.expm1(arg);
+  }
+  const logP = kVal - theta * sObs;
+  if (logP >= 0) return 1;
+  return Math.max(0, Math.min(1, Math.exp(logP)));
+}
+
+/**
+ * Generalized Lomb-Scargle (GLS, Zechmeister & Kuerster 2009 arXiv:0901.2573,
+ * VanderPlas 2017 arXiv:1703.09824) and exact closed-form Multi-Instrument GLS
+ * (Martos, Espinoza & Melendez 2026 arXiv:2608.20436) for detecting periodic
+ * hardware defects (platen roller circumference wear, ribbon-feed chatter,
+ * periodic conveyor vibration) on irregularly timestamped barcode scan streams.
+ *
+ * Includes sampling window-function aliasing detection and conservative rare-event
+ * Poisson linear-detection FAP bounding (Soumagnac et al. 2026 arXiv:2611.05510).
+ * Clean-room pure JS, zero dependencies, never claims ISO grade certification.
+ */
+function detectPeriodicDefect(samples, {
+  minPeriod = null,
+  maxPeriod = null,
+  minFrequency = null,
+  maxFrequency = null,
+  frequencies = null,
+  samplesPerPeak = 5,
+  maxFrequencies = 2048,
+  multiInstrument = "auto",
+  alpha = 0.05,
+  poissonRareMode = "auto",
+  aliasWindowThreshold = 0.6,
+  topK = 5,
+} = {}) {
+  requireAlpha(alpha);
+  if (!Array.isArray(samples)) throw new Error("INVALID_PERIODIC_SAMPLES");
+  if (samples.length > MAX_PERIODIC_SAMPLES) throw new Error("PERIODIC_SAMPLE_LIMIT_EXCEEDED");
+  if (!Number.isSafeInteger(maxFrequencies) || maxFrequencies < 8 || maxFrequencies > MAX_PERIODIC_FREQUENCIES) {
+    throw new Error("PERIODIC_GRID_LIMIT_EXCEEDED");
+  }
+  if (!Number.isFinite(samplesPerPeak) || samplesPerPeak < 1 || samplesPerPeak > 32) {
+    throw new Error("INVALID_PERIODIC_SAMPLES");
+  }
+  if (!Number.isSafeInteger(topK) || topK < 1 || topK > 20) {
+    throw new Error("INVALID_PERIODIC_SAMPLES");
+  }
+  if (!Number.isFinite(aliasWindowThreshold) || aliasWindowThreshold <= 0 || aliasWindowThreshold > 1) {
+    throw new Error("INVALID_PERIODIC_SAMPLES");
+  }
+  if (!["auto", true, false].includes(multiInstrument) || !["auto", true, false].includes(poissonRareMode)) {
+    throw new Error("INVALID_PERIODIC_SAMPLES");
+  }
+
+  const N = samples.length;
+  const emptyResult = (reason, extra = {}) => ({
+    algorithm: "generalized-lomb-scargle",
+    multiInstrumentApplied: false,
+    n: N,
+    instrumentsCount: 0,
+    estimable: false,
+    reason,
+    peakPower: 0,
+    bestFrequency: null,
+    dominantPeriod: null,
+    windowPower: 0,
+    aliasingWarning: false,
+    fapGaussianBaluev: 1,
+    fapPoissonLinear: null,
+    poissonModeApplied: false,
+    fapUpperBound: 1,
+    alpha,
+    significant: false,
+    rawSignificantBeforeAliasCheck: false,
+    perInstrumentOffsets: {},
+    spectrumTopK: [],
+    isIsoGrade: false,
+    isCertification: false,
+    means: "Periodic spectral scan on irregularly sampled telemetry; insufficient data or degenerate span to test periodicity.",
+    ...extra,
+  });
+
+  if (N < 6) return emptyResult("INSUFFICIENT_SAMPLES");
+
+  const tArr = new Float64Array(N);
+  const yArr = new Float64Array(N);
+  const wArr = new Float64Array(N);
+  const instIds = new Int32Array(N);
+  const instMap = new Map();
+  const instNames = [];
+
+  let tMin = Infinity;
+  let tMax = -Infinity;
+  let maxW = 0;
+  let allNonNegInt = true;
+  let ySum = 0;
+
+  for (let i = 0; i < N; i++) {
+    const s = samples[i];
+    const t = _telParseTime(s);
+    const y = _telParseDefectValue(s);
+    if (!Number.isFinite(t) || !Number.isFinite(y)) {
+      throw new Error("INVALID_PERIODIC_SAMPLE");
+    }
+    let w = 1;
+    if (s && typeof s === "object") {
+      if (s.weight != null) {
+        w = Number(s.weight);
+        if (!Number.isFinite(w) || !(w > 0)) throw new Error("INVALID_PERIODIC_SAMPLE");
+      } else if (s.sigma != null) {
+        const sig = Number(s.sigma);
+        if (!Number.isFinite(sig) || !(sig > 0)) throw new Error("INVALID_PERIODIC_SAMPLE");
+        w = 1 / (sig * sig);
+        if (!Number.isFinite(w) || !(w > 0)) throw new Error("INVALID_PERIODIC_SAMPLE");
+      }
+    }
+    const instRaw = (s && typeof s === "object")
+      ? (s.instrument ?? s.printerId ?? s.scannerId ?? s.stratumKey ?? "__default__")
+      : "__default__";
+    const instKey = String(instRaw || "__default__");
+    let g = instMap.get(instKey);
+    if (g === undefined) {
+      g = instNames.length;
+      instMap.set(instKey, g);
+      instNames.push(instKey);
+    }
+    tArr[i] = t;
+    yArr[i] = y;
+    wArr[i] = w;
+    instIds[i] = g;
+    if (w > maxW) maxW = w;
+    if (t < tMin) tMin = t;
+    if (t > tMax) tMax = t;
+    if (!Number.isInteger(y) || y < 0) allNonNegInt = false;
+    ySum += y;
+  }
+
+  if (poissonRareMode === true && !allNonNegInt) {
+    throw new Error("INVALID_PERIODIC_SAMPLES");
+  }
+
+  const spanT = tMax - tMin;
+  if (!(spanT > 1e-12)) return emptyResult("ZERO_TIME_SPAN");
+
+  // Scale weights by maxW before summing to prevent floating-point overflow on huge weights
+  let wTotal = 0;
+  for (let i = 0; i < N; i++) {
+    wArr[i] /= maxW;
+    wTotal += wArr[i];
+  }
+  if (!Number.isFinite(wTotal) || !(wTotal > 0)) throw new Error("INVALID_PERIODIC_SAMPLE");
+
+  // Normalize weights to sum to 1 and shift time origin by tMin for trig precision
+  for (let i = 0; i < N; i++) {
+    wArr[i] /= wTotal;
+    tArr[i] -= tMin;
+  }
+
+  const useMulti = multiInstrument === true
+    ? instNames.length >= 2
+    : (multiInstrument === "auto" && instNames.length >= 2 && N >= instNames.length + 4);
+  const K = useMulti ? instNames.length : 1;
+  const groupIdx = useMulti ? instIds : new Int32Array(N); // all 0 when single instrument
+  const dof = N - K - 2;
+  if (dof < 2) {
+    return emptyResult("INSUFFICIENT_DEGREES_OF_FREEDOM", {
+      instrumentsCount: instNames.length,
+    });
+  }
+
+  // Per-instrument weights & means (Frisch-Waugh-Lovell projection for Multi-Instrument GLS)
+  const wGroup = new Float64Array(K);
+  const yBarGroup = new Float64Array(K);
+  const nGroup = new Int32Array(K);
+  const ySumGroup = new Float64Array(K);
+  for (let i = 0; i < N; i++) {
+    const g = groupIdx[i];
+    wGroup[g] += wArr[i];
+    yBarGroup[g] += wArr[i] * yArr[i];
+    nGroup[g]++;
+    ySumGroup[g] += yArr[i];
+  }
+  for (let g = 0; g < K; g++) {
+    if (wGroup[g] > 0) yBarGroup[g] /= wGroup[g];
+  }
+
+  const yTilde = new Float64Array(N);
+  let yyWithin = 0;
+  let tMean = 0;
+  for (let i = 0; i < N; i++) {
+    const yt = yArr[i] - yBarGroup[groupIdx[i]];
+    yTilde[i] = yt;
+    yyWithin += wArr[i] * yt * yt;
+    tMean += wArr[i] * tArr[i];
+  }
+  let varT = 0;
+  for (let i = 0; i < N; i++) {
+    const dt = tArr[i] - tMean;
+    varT += wArr[i] * dt * dt;
+  }
+
+  const algorithm = useMulti ? "multi-instrument-gls" : "generalized-lomb-scargle";
+
+  if (!(yyWithin > 1e-15)) {
+    const offsets = {};
+    for (let g = 0; g < K; g++) offsets[useMulti ? instNames[g] : "__default__"] = Number(yBarGroup[g].toFixed(6));
+    return {
+      ...emptyResult("CONSTANT_SIGNAL", {
+        algorithm,
+        multiInstrumentApplied: useMulti,
+        instrumentsCount: instNames.length,
+        estimable: true,
+        constantSignal: true,
+        perInstrumentOffsets: offsets,
+      }),
+    };
+  }
+
+  // Construct frequency grid (always sorted ascending and deduplicated)
+  let freqGrid;
+  if (frequencies != null) {
+    if (!Array.isArray(frequencies) || frequencies.length === 0) throw new Error("INVALID_PERIODIC_SAMPLES");
+    if (frequencies.length > MAX_PERIODIC_FREQUENCIES) throw new Error("PERIODIC_GRID_LIMIT_EXCEEDED");
+    const parsedFreqs = [];
+    for (let m = 0; m < frequencies.length; m++) {
+      const f = Number(frequencies[m]);
+      if (!Number.isFinite(f) || !(f > 0)) throw new Error("INVALID_PERIODIC_SAMPLES");
+      parsedFreqs.push(f);
+    }
+    parsedFreqs.sort((a, b) => a - b);
+    const dedup = [];
+    for (const f of parsedFreqs) {
+      if (dedup.length === 0 || f - dedup[dedup.length - 1] > 1e-12) dedup.push(f);
+    }
+    freqGrid = Float64Array.from(dedup);
+  } else {
+    const medDt = _telMedianPositiveStep(tArr);
+    if (!(medDt > 0)) return emptyResult("ZERO_TIME_SPAN");
+    const hasCustomBounds = minFrequency != null || maxFrequency != null || minPeriod != null || maxPeriod != null;
+    const fMin = minFrequency != null
+      ? Number(minFrequency)
+      : (maxPeriod != null ? 1 / Number(maxPeriod) : 1 / spanT);
+    const fMax = maxFrequency != null
+      ? Number(maxFrequency)
+      : (minPeriod != null ? 1 / Number(minPeriod) : 0.5 / medDt);
+    if (!Number.isFinite(fMin) || !Number.isFinite(fMax) || !(fMin > 0) || !(fMax > 0)) {
+      throw new Error("INVALID_PERIODIC_SAMPLES");
+    }
+    if (!(fMax > fMin)) {
+      if (hasCustomBounds) throw new Error("INVALID_PERIODIC_SAMPLES");
+      return emptyResult("INSUFFICIENT_TIME_RESOLUTION", { instrumentsCount: instNames.length });
+    }
+    const df = 1 / (spanT * samplesPerPeak);
+    const nFreq = Math.min(maxFrequencies, Math.max(16, Math.ceil((fMax - fMin) / df) + 1));
+    freqGrid = new Float64Array(nFreq);
+    const step = nFreq > 1 ? (fMax - fMin) / (nFreq - 1) : 0;
+    for (let m = 0; m < nFreq; m++) freqGrid[m] = fMin + m * step;
+  }
+
+  const nFreq = freqGrid.length;
+  const fMinEff = freqGrid[0];
+  const fMaxEff = freqGrid[nFreq - 1];
+  const powers = new Float64Array(nFreq);
+  const winPowers = new Float64Array(nFreq);
+
+  const cosVals = new Float64Array(N);
+  const sinVals = new Float64Array(N);
+  const cBarG = new Float64Array(K);
+  const sBarG = new Float64Array(K);
+
+  let bestIdx = 0;
+  let bestPower = -1;
+  let bestA = 0;
+  let bestB = 0;
+  let bestCBar = new Float64Array(K);
+  let bestSBar = new Float64Array(K);
+
+  for (let m = 0; m < nFreq; m++) {
+    const omega = 2 * Math.PI * freqGrid[m];
+    cBarG.fill(0);
+    sBarG.fill(0);
+    let cGlobal = 0;
+    let sGlobal = 0;
+
+    for (let i = 0; i < N; i++) {
+      const arg = omega * tArr[i];
+      const cv = Math.cos(arg);
+      const sv = Math.sin(arg);
+      cosVals[i] = cv;
+      sinVals[i] = sv;
+      const wi = wArr[i];
+      const g = groupIdx[i];
+      cBarG[g] += wi * cv;
+      sBarG[g] += wi * sv;
+      cGlobal += wi * cv;
+      sGlobal += wi * sv;
+    }
+    for (let g = 0; g < K; g++) {
+      if (wGroup[g] > 0) {
+        cBarG[g] /= wGroup[g];
+        sBarG[g] /= wGroup[g];
+      }
+    }
+
+    let cc = 0;
+    let ss = 0;
+    let cs = 0;
+    let yc = 0;
+    let ys = 0;
+    for (let i = 0; i < N; i++) {
+      const g = groupIdx[i];
+      const wi = wArr[i];
+      const ct = cosVals[i] - cBarG[g];
+      const st = sinVals[i] - sBarG[g];
+      const yt = yTilde[i];
+      cc += wi * ct * ct;
+      ss += wi * st * st;
+      cs += wi * ct * st;
+      yc += wi * yt * ct;
+      ys += wi * yt * st;
+    }
+
+    const det = cc * ss - cs * cs;
+    const maxHarm = Math.max(cc, ss);
+    let p = 0;
+    let aHat = 0;
+    let bHat = 0;
+    if (maxHarm > 1e-12 && det > 1e-12 * maxHarm * maxHarm) {
+      p = (ss * yc * yc + cc * ys * ys - 2 * cs * yc * ys) / (yyWithin * det);
+      if (p < 0) p = 0;
+      else if (p > 1) p = 1;
+      aHat = (ss * yc - cs * ys) / det;
+      bHat = (cc * ys - cs * yc) / det;
+    } else if (cc > 1e-12 && cc >= ss) {
+      // Rank-1 harmonic conditioning fallback (e.g. exact Nyquist on evenly spaced timestamps)
+      aHat = yc / cc;
+      bHat = 0;
+      p = Math.max(0, Math.min(1, (yc * yc) / (yyWithin * cc)));
+    } else if (ss > 1e-12) {
+      aHat = 0;
+      bHat = ys / ss;
+      p = Math.max(0, Math.min(1, (ys * ys) / (yyWithin * ss)));
+    }
+    powers[m] = p;
+    winPowers[m] = Math.min(1, cGlobal * cGlobal + sGlobal * sGlobal);
+
+    if (p > bestPower) {
+      bestPower = p;
+      bestIdx = m;
+      bestA = aHat;
+      bestB = bHat;
+      bestCBar = Float64Array.from(cBarG);
+      bestSBar = Float64Array.from(sBarG);
+    }
+  }
+
+  const peakPower = Math.max(0, bestPower);
+  const bestFreq = freqGrid[bestIdx];
+  const dominantPeriod = 1 / bestFreq;
+  const windowPower = winPowers[bestIdx];
+  const aliasingWarning = windowPower >= aliasWindowThreshold;
+  const amplitude = Math.hypot(bestA, bestB);
+  const phaseRad = Math.atan2(bestB, bestA);
+
+  const perInstrumentOffsets = {};
+  for (let g = 0; g < K; g++) {
+    const key = useMulti ? instNames[g] : "__default__";
+    const cHat = yBarGroup[g] - bestA * bestCBar[g] - bestB * bestSBar[g];
+    perInstrumentOffsets[key] = Number(cHat.toFixed(6));
+  }
+
+  // Extract well-separated top-K local spectral maxima (minimum spacing 1 / spanT)
+  const candidates = [];
+  for (let m = 0; m < nFreq; m++) {
+    const left = m > 0 ? powers[m - 1] : -1;
+    const right = m + 1 < nFreq ? powers[m + 1] : -1;
+    if (powers[m] >= left && powers[m] >= right && powers[m] > 0) {
+      candidates.push(m);
+    }
+  }
+  candidates.sort((a, b) => powers[b] - powers[a]);
+  const minSep = 0.75 / spanT;
+  const spectrumTopK = [];
+  for (const idx of candidates) {
+    const f = freqGrid[idx];
+    if (spectrumTopK.some((pk) => Math.abs(pk.frequency - f) < minSep)) continue;
+    spectrumTopK.push({
+      frequency: Number(f.toFixed(8)),
+      period: Number((1 / f).toFixed(6)),
+      power: Number(powers[idx].toFixed(6)),
+      windowPower: Number(winPowers[idx].toFixed(6)),
+    });
+    if (spectrumTopK.length >= topK) break;
+  }
+
+  // Analytical Gaussian/Baluev upper-bound FAP
+  const deltaF = Math.max(1 / spanT, fMaxEff - fMinEff);
+  const mEff = Math.max(1, Math.ceil(deltaF * spanT));
+  const oneMinusP = Math.max(0, 1 - peakPower);
+  const pSingle = Math.pow(oneMinusP, dof / 2);
+  const fapSidak = pSingle >= 1 ? 1 : (pSingle < 0.5 ? -Math.expm1(mEff * Math.log1p(-pSingle)) : 1 - Math.pow(1 - pSingle, mEff));
+  const sigmaT = Math.sqrt(Math.max(0, varT));
+  const tauBaluev = Math.sqrt(2 * Math.PI * dof) * deltaF * sigmaT * Math.pow(oneMinusP, (dof - 1) / 2) * Math.sqrt(peakPower);
+  const fapBaluev = Math.min(1, pSingle + tauBaluev);
+  const fapGaussianBaluev = Math.min(1, Math.max(fapSidak, fapBaluev));
+
+  // Conservative Rare-Event Poisson linear detection FAP (arXiv:2611.05510)
+  const shouldRunPoisson = poissonRareMode === true
+    ? (allNonNegInt && ySum > 0)
+    : (poissonRareMode === "auto" && allNonNegInt && ySum > 0 && ySum <= 50 && (ySum / N) < 0.25);
+  let fapPoissonLinear = null;
+  if (shouldRunPoisson) {
+    const aVec = new Float64Array(N);
+    const lamVec = new Float64Array(N);
+    const aMeanGroup = new Float64Array(K);
+    const omegaStar = 2 * Math.PI * bestFreq;
+    for (let i = 0; i < N; i++) {
+      const rawCos = Math.cos(omegaStar * tArr[i] - phaseRad);
+      aVec[i] = rawCos;
+      aMeanGroup[groupIdx[i]] += rawCos;
+    }
+    for (let g = 0; g < K; g++) {
+      if (nGroup[g] > 0) aMeanGroup[g] /= nGroup[g];
+    }
+    let sObs = 0;
+    for (let i = 0; i < N; i++) {
+      const g = groupIdx[i];
+      const ai = aVec[i] - aMeanGroup[g];
+      aVec[i] = ai;
+      lamVec[i] = nGroup[g] > 0 ? ySumGroup[g] / nGroup[g] : 0;
+      sObs += ai * yArr[i];
+    }
+    const pSinglePoisson = _telPoissonLinearChernoffP(aVec, lamVec, sObs);
+    fapPoissonLinear = Math.min(1, 2 * mEff * pSinglePoisson);
+  }
+
+  const fapUpperBound = fapPoissonLinear != null
+    ? Math.max(fapGaussianBaluev, fapPoissonLinear)
+    : fapGaussianBaluev;
+  const rawSignificantBeforeAliasCheck = peakPower > 0 && fapUpperBound <= alpha;
+  const significant = rawSignificantBeforeAliasCheck && !aliasingWarning;
+
+  return {
+    algorithm,
+    multiInstrumentApplied: useMulti,
+    n: N,
+    instrumentsCount: instNames.length,
+    degreesOfFreedom: dof,
+    frequencyCount: nFreq,
+    timeSpan: Number(spanT.toFixed(6)),
+    estimable: true,
+    peakPower: Number(peakPower.toFixed(6)),
+    bestFrequency: Number(bestFreq.toFixed(8)),
+    dominantPeriod: Number(dominantPeriod.toFixed(6)),
+    amplitude: Number(amplitude.toFixed(6)),
+    phaseRad: Number(phaseRad.toFixed(6)),
+    windowPower: Number(windowPower.toFixed(6)),
+    aliasingWarning,
+    fapGaussianBaluev: Number(fapGaussianBaluev.toPrecision(6)),
+    fapPoissonLinear: fapPoissonLinear != null ? Number(fapPoissonLinear.toPrecision(6)) : null,
+    poissonModeApplied: shouldRunPoisson,
+    fapUpperBound: Number(fapUpperBound.toPrecision(6)),
+    effectiveTrials: mEff,
+    alpha,
+    significant,
+    rawSignificantBeforeAliasCheck,
+    perInstrumentOffsets,
+    spectrumTopK,
+    isIsoGrade: false,
+    isCertification: false,
+    means: "Periodic defect scan using floating-mean GLS / Multi-Instrument GLS with window-aliasing and conservative rare-Poisson FAP guards; observational hardware diagnostic, never an ISO grade.",
+  };
+}
+
+/**
+ * Linear O(N) transient high-activity burst segmentation for irregularly sampled
+ * scan timestamps (conceptually informed by Agrawal 2026 PDRS, arXiv:2605.02843).
+ * Complements O(N^2) Bayesian Blocks on high-volume MES logs (up to 200,000 events).
+ */
+function detectBurstSegmentsLinear(samples, {
+  windowSpan = null,
+  baselineRate = null,
+  zThreshold = 2.5,
+  zExtend = 1.5,
+  minSegmentSamples = 3,
+  mergeGap = null,
+  alpha = 0.05,
+  sortByTime = false,
+} = {}) {
+  requireAlpha(alpha);
+  if (!Array.isArray(samples)) throw new Error("INVALID_BURST_SAMPLES");
+  if (samples.length > MAX_LINEAR_BURST_SAMPLES) throw new Error("BURST_SAMPLE_LIMIT_EXCEEDED");
+  if (!Number.isFinite(zThreshold) || zThreshold <= 0 || !Number.isFinite(zExtend) || zExtend < 0 || zExtend > zThreshold) {
+    throw new Error("INVALID_BURST_SAMPLES");
+  }
+  if (!Number.isSafeInteger(minSegmentSamples) || minSegmentSamples < 1) {
+    throw new Error("INVALID_BURST_SAMPLES");
+  }
+  if (baselineRate != null && (!Number.isFinite(baselineRate) || !(baselineRate > 0 && baselineRate < 1))) {
+    throw new Error("INVALID_BASELINE_RATE");
+  }
+  if (windowSpan != null && (typeof windowSpan !== "number" || !Number.isFinite(windowSpan) || !(windowSpan > 0))) {
+    throw new Error("INVALID_BURST_SAMPLES");
+  }
+  if (mergeGap != null && (typeof mergeGap !== "number" || !Number.isFinite(mergeGap) || mergeGap < 0)) {
+    throw new Error("INVALID_BURST_SAMPLES");
+  }
+
+  const N = samples.length;
+  if (N === 0) {
+    return {
+      algorithm: "pdrs-linear-burst-segmentation",
+      complexity: "O(N)",
+      n: 0,
+      baselineRate: baselineRate ?? 0,
+      windowSpan: 0,
+      segments: [],
+      nSegments: 0,
+      isIsoGrade: false,
+      isCertification: false,
+      means: "Linear O(N) transient high-activity burst segmentation; empty input contains 0 bursts.",
+    };
+  }
+
+  // Parse timestamps and binary failure indicator (1 = failure/defect, 0 = pass)
+  let tArr = new Float64Array(N);
+  let failArr = new Uint8Array(N);
+  let origIdx = null;
+  let needsSort = false;
+
+  for (let i = 0; i < N; i++) {
+    const s = samples[i];
+    const t = (s && typeof s === "object") ? _telParseTime(s) : i;
+    const v = _telParseDefectValue(s);
+    if (!Number.isFinite(t) || !Number.isFinite(v)) throw new Error("INVALID_BURST_SAMPLES");
+    if (i > 0 && t < tArr[i - 1]) needsSort = true;
+    tArr[i] = t;
+    failArr[i] = v > 0 ? 1 : 0;
+  }
+
+  if (needsSort) {
+    if (!sortByTime) throw new Error("UNSORTED_TIMESTAMPS");
+    const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => tArr[a] - tArr[b] || a - b);
+    const tSorted = new Float64Array(N);
+    const fSorted = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      tSorted[i] = tArr[order[i]];
+      fSorted[i] = failArr[order[i]];
+    }
+    tArr = tSorted;
+    failArr = fSorted;
+    origIdx = order;
+  }
+
+  const complexity = needsSort ? "O(N log N)" : "O(N)";
+  let totalFails = 0;
+  for (let i = 0; i < N; i++) totalFails += failArr[i];
+
+  const spanT = tArr[N - 1] - tArr[0];
+  if (N < minSegmentSamples || totalFails === 0 || (totalFails === N && baselineRate == null)) {
+    return {
+      algorithm: "pdrs-linear-burst-segmentation",
+      complexity,
+      n: N,
+      baselineRate: Number((baselineRate ?? (totalFails / N)).toFixed(6)),
+      windowSpan: Number((windowSpan ?? 0).toFixed(6)),
+      segments: [],
+      nSegments: 0,
+      isIsoGrade: false,
+      isCertification: false,
+      means: "Linear O(N) transient high-activity burst segmentation; uniform or insufficient stream has 0 burst segments.",
+    };
+  }
+
+  const avgDt = spanT > 0 ? spanT / Math.max(1, N - 1) : 1;
+  const effWindow = windowSpan != null
+    ? Number(windowSpan)
+    : Math.max(avgDt * Math.max(minSegmentSamples, Math.min(25, Math.round(Math.sqrt(N)))), avgDt * 5);
+  if (!Number.isFinite(effWindow) || !(effWindow > 0)) throw new Error("INVALID_BURST_SAMPLES");
+  const halfWin = effWindow * 0.5;
+  const effMergeGap = mergeGap != null ? Number(mergeGap) : effWindow * 0.5;
+  if (!Number.isFinite(effMergeGap) || effMergeGap < 0) throw new Error("INVALID_BURST_SAMPLES");
+
+  // Single O(N) two-pointer pass for local window counts and failure sums
+  const winCount = new Int32Array(N);
+  const winFail = new Int32Array(N);
+  let left = 0;
+  let right = 0;
+  let runningFails = 0;
+  for (let i = 0; i < N; i++) {
+    const ti = tArr[i];
+    while (right < N && tArr[right] - ti <= halfWin) {
+      runningFails += failArr[right];
+      right++;
+    }
+    while (left < i && ti - tArr[left] > halfWin) {
+      runningFails -= failArr[left];
+      left++;
+    }
+    winCount[i] = right - left;
+    winFail[i] = runningFails;
+  }
+
+  const globalRate = totalFails / N;
+  const p0 = baselineRate != null ? baselineRate : Math.max(1 / (N + 2), Math.min(1 - 1 / (N + 2), globalRate));
+  const denomBase = Math.sqrt(p0 * (1 - p0));
+
+  // Compute standardized excess z-scores in O(N)
+  const zArr = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const nLoc = winCount[i];
+    if (nLoc < 2) continue;
+    const pLoc = winFail[i] / nLoc;
+    zArr[i] = ((pLoc - p0) * Math.sqrt(nLoc)) / denomBase;
+  }
+
+  // Hysteresis region extraction in O(N): grow around seeds z >= zThreshold while z >= zExtend
+  const active = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    if (zArr[i] >= zThreshold && !active[i]) {
+      active[i] = 1;
+      for (let l = i - 1; l >= 0 && !active[l] && zArr[l] >= zExtend; l--) active[l] = 1;
+      for (let r = i + 1; r < N && !active[r] && zArr[r] >= zExtend; r++) active[r] = 1;
+    }
+  }
+
+  // Extract raw intervals and trim leading/trailing pass-only padding inside each interval
+  const rawSegs = [];
+  let i = 0;
+  while (i < N) {
+    if (!active[i]) { i++; continue; }
+    const s0 = i;
+    while (i < N && active[i]) i++;
+    const e0 = i - 1;
+    rawSegs.push([s0, e0]);
+  }
+
+  // Single O(N) merge of adjacent segments separated by <= effMergeGap
+  const merged = [];
+  for (const seg of rawSegs) {
+    if (merged.length > 0 && tArr[seg[0]] - tArr[merged[merged.length - 1][1]] <= effMergeGap) {
+      merged[merged.length - 1][1] = seg[1];
+    } else {
+      merged.push([seg[0], seg[1]]);
+    }
+  }
+
+  // Prefix sum of failures for O(1) segment evaluation
+  const prefixFail = new Int32Array(N + 1);
+  for (let k = 0; k < N; k++) prefixFail[k + 1] = prefixFail[k] + failArr[k];
+
+  const mWindows = Math.max(1, Math.ceil(spanT / effWindow));
+  const pCutoff = alpha / mWindows;
+  const segments = [];
+
+  for (let [s, e] of merged) {
+    // Tighten boundaries to first/last actual failure in segment
+    while (s < e && failArr[s] === 0) s++;
+    while (e > s && failArr[e] === 0) e--;
+    const segN = e - s + 1;
+    if (segN < minSegmentSamples) continue;
+    const segF = prefixFail[e + 1] - prefixFail[s];
+    if (segF === 0) continue;
+    const rate = segF / segN;
+    const excessZ = ((rate - p0) * Math.sqrt(segN)) / denomBase;
+    // Exact one-sided upper tail P(failures >= segF | segN, pSuccess = 1 - p0)
+    const pVal = Math.max(0, 1 - binomialFailureCdf(segN, segF - 1, 1 - p0));
+    if (excessZ < zThreshold || pVal > pCutoff) continue;
+
+    segments.push({
+      startIndex: s,
+      endIndex: e,
+      ...(origIdx ? { originalStartIndex: origIdx[s], originalEndIndex: origIdx[e] } : {}),
+      startTime: Number(tArr[s].toFixed(6)),
+      endTime: Number(tArr[e].toFixed(6)),
+      trials: segN,
+      failures: segF,
+      failureRate: Number(rate.toFixed(6)),
+      excessZ: Number(excessZ.toFixed(4)),
+      pValue: Number(pVal.toPrecision(6)),
+    });
+  }
+
+  return {
+    algorithm: "pdrs-linear-burst-segmentation",
+    complexity,
+    n: N,
+    baselineRate: Number(p0.toFixed(6)),
+    windowSpan: Number(effWindow.toFixed(6)),
+    effectiveWindows: mWindows,
+    segments,
+    nSegments: segments.length,
+    isIsoGrade: false,
+    isCertification: false,
+    means: "Linear O(N) transient high-activity burst segmentation for irregular scan timestamps; observational only, not an ISO grade.",
+  };
+}
+
 // === lib/core/contracts.mjs ===
 /**
  * Opt-in offline verification/observation contracts (v0.3.0).
@@ -10923,6 +12941,470 @@ function classifyGenerationRevisit(olderCases = [], newerCases = [], {
       flagged: "Case absent or flagged invalid in either generation; excluded from regression delta.",
     },
     means: "Per-case generational exclusion classification ensuring aggregate gains never mask hidden `vanished` or `misread_introduced` regressions.",
+  };
+}
+
+// --- v0.6.0 Fleet Heterogeneity Meta-Analysis (DerSimonian-Laird) & Independent-Run Recurrence Gate ---
+
+const _ctLanczosCoef = [
+  0.99999999999980993,
+  676.5203681218851,
+  -1259.1392167224028,
+  771.32342877765313,
+  -176.61502916214059,
+  12.507343278686905,
+  -0.13857109526572012,
+  9.9843695780195716e-6,
+  1.5056327351493116e-7,
+];
+
+function _ctLogGamma(z) {
+  if (z < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * z)) - _ctLogGamma(1 - z);
+  }
+  const zm1 = z - 1;
+  let x = _ctLanczosCoef[0];
+  for (let i = 1; i < _ctLanczosCoef.length; i++) {
+    x += _ctLanczosCoef[i] / (zm1 + i);
+  }
+  const t = zm1 + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (zm1 + 0.5) * Math.log(t) - t + Math.log(x);
+}
+
+/** Regularized upper incomplete gamma Q(a, x) = P(chi^2_{2a} >= 2x). */
+function _ctGammaQ(a, x) {
+  if (x <= 0) return 1;
+  if (a <= 0) return 0;
+  const logGa = _ctLogGamma(a);
+  const maxIter = Math.max(300, Math.ceil(25 * Math.sqrt(a)) + 100);
+  if (x < a + 1) {
+    // Series representation for lower incomplete gamma P(a, x)
+    let ap = a;
+    let sum = 1 / a;
+    let del = sum;
+    for (let n = 1; n <= maxIter; n++) {
+      ap += 1;
+      del *= x / ap;
+      sum += del;
+      if (Math.abs(del) < Math.abs(sum) * 1e-13) break;
+    }
+    const pLower = sum * Math.exp(-x + a * Math.log(x) - logGa);
+    return Math.max(0, Math.min(1, 1 - pLower));
+  }
+  // Modified Lentz continued fraction for Q(a, x)
+  let b = x + 1 - a;
+  let c = 1 / 1e-30;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i <= maxIter; i++) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < 1e-30) d = 1e-30;
+    c = b + an / c;
+    if (Math.abs(c) < 1e-30) c = 1e-30;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 1e-13) break;
+  }
+  const qUpper = Math.exp(-x + a * Math.log(x) - logGa) * h;
+  return Math.max(0, Math.min(1, qUpper));
+}
+
+function _ctNormalQuantile(p) {
+  // Acklam rational approximation for standard normal quantile (error < 1.15e-9)
+  const a1 = -3.969683028665376e1, a2 = 2.209460984245205e2, a3 = -2.759285104469687e2;
+  const a4 = 1.383577518672690e2, a5 = -3.066479806614716e1, a6 = 2.506628277459239e0;
+  const b1 = -5.447609879822406e1, b2 = 1.615858368580409e2, b3 = -1.556989798598866e2;
+  const b4 = 6.680131188771972e1, b5 = -1.328068155288572e1;
+  const c1 = -7.784894002430293e-3, c2 = -3.223964580411365e-1, c3 = -2.400758277161838e0;
+  const c4 = -2.549732539343734e0, c5 = 4.374664141464968e0, c6 = 2.938163982698783e0;
+  const d1 = 7.784695709041462e-3, d2 = 3.224671290700398e-1, d3 = 2.445134137142996e0, d4 = 3.754408661907416e0;
+  const pLow = 0.02425;
+  const pHigh = 1 - pLow;
+  if (p < pLow) {
+    const q = Math.sqrt(-2 * Math.log(p));
+    return (((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) / ((((d1 * q + d2) * q + d3) * q + d4) * q + 1);
+  }
+  if (p <= pHigh) {
+    const q = p - 0.5;
+    const r = q * q;
+    return (((((a1 * r + a2) * r + a3) * r + a4) * r + a5) * r + a6) * q / (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1);
+  }
+  const q = Math.sqrt(-2 * Math.log(1 - p));
+  return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) / ((((d1 * q + d2) * q + d3) * q + d4) * q + 1);
+}
+
+function _ctSigmoid(x) {
+  if (x >= 0) {
+    const ez = Math.exp(-x);
+    return 1 / (1 + ez);
+  }
+  const ez = Math.exp(x);
+  return ez / (1 + ez);
+}
+
+/**
+ * DerSimonian-Laird inverse-variance fixed & random-effects meta-analysis across
+ * printers, scanners, shifts, or production lines (conceptually informed by BioQ
+ * `/api/v1/tcga_survival` cross-cohort heterogeneity contract).
+ *
+ * Computes Cochran's Q, exact chi-square p-value, tau^2, Higgins-Thompson I^2,
+ * and flags `fleetHeterogeneityHigh` when I^2 > highI2Threshold (default 50%) so
+ * operators stratify by hardware/line instead of pooling heterogeneous failure rates.
+ */
+function assessFleetHeterogeneity(strataInput, {
+  scale = "logit",
+  continuityCorrection = 0.5,
+  alpha = 0.05,
+  highI2Threshold = 50,
+} = {}) {
+  if (!["logit", "rate"].includes(scale)) throw new Error("INVALID_FLEET_STRATA");
+  if (!Number.isFinite(continuityCorrection) || continuityCorrection <= 0 || continuityCorrection > 1) {
+    throw new Error("INVALID_FLEET_STRATA");
+  }
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 1) throw new Error("INVALID_ALPHA");
+  if (!Number.isFinite(highI2Threshold) || highI2Threshold < 0 || highI2Threshold > 100) {
+    throw new Error("INVALID_FLEET_STRATA");
+  }
+
+  let rawStrata;
+  if (typeof strataInput?.computeKpis === "function") {
+    rawStrata = strataInput.computeKpis().strata;
+  } else if (Array.isArray(strataInput)) {
+    rawStrata = strataInput;
+  } else if (strataInput && Array.isArray(strataInput.strata)) {
+    rawStrata = strataInput.strata;
+  } else {
+    throw new Error("INVALID_FLEET_STRATA");
+  }
+  if (rawStrata.length > 10_000) throw new Error("INVALID_FLEET_STRATA");
+
+  const items = [];
+  for (let i = 0; i < rawStrata.length; i++) {
+    const s = rawStrata[i];
+    if (!s || typeof s !== "object") throw new Error("INVALID_FLEET_STRATA");
+    const trials = Number(s.trials ?? s.total);
+    if (!Number.isSafeInteger(trials) || trials < 1) throw new Error("INVALID_FLEET_STRATA");
+    let failures;
+    if (s.failures != null) {
+      failures = Number(s.failures);
+    } else if (s.pass != null) {
+      failures = trials - Number(s.pass);
+    } else {
+      throw new Error("INVALID_FLEET_STRATA");
+    }
+    if (!Number.isSafeInteger(failures) || failures < 0 || failures > trials) {
+      throw new Error("INVALID_FLEET_STRATA");
+    }
+    const id = String(s.id ?? s.stratumKey ?? `stratum_${i}`);
+    const boundary = failures === 0 || failures === trials;
+    const fAdj = boundary ? failures + continuityCorrection : failures;
+    const nAdj = boundary ? trials + 2 * continuityCorrection : trials;
+    const sAdj = nAdj - fAdj;
+
+    let effect;
+    let variance;
+    if (scale === "logit") {
+      effect = Math.log(fAdj / sAdj);
+      variance = (1 / fAdj) + (1 / sAdj);
+    } else {
+      const p = fAdj / nAdj;
+      effect = p;
+      variance = (p * (1 - p)) / nAdj;
+    }
+    items.push({
+      id,
+      trials,
+      failures,
+      observedFailureRate: Number((failures / trials).toFixed(6)),
+      observedFprr: Number(((trials - failures) / trials).toFixed(6)),
+      continuityAdjusted: boundary,
+      effect,
+      variance,
+      weightFE: 1 / variance,
+    });
+  }
+
+  const k = items.length;
+  if (k < 2) {
+    return {
+      algorithm: "dersimonian-laird-meta",
+      scale,
+      k,
+      estimable: false,
+      verdict: "insufficient_strata",
+      Q: 0,
+      df: 0,
+      pValueQ: 1,
+      tau2: 0,
+      tau: 0,
+      i2Pct: 0,
+      heterogeneityLevel: "unmeasured",
+      fleetHeterogeneityHigh: false,
+      highI2Threshold,
+      fixedEffect: null,
+      randomEffects: null,
+      strata: items.map((it) => ({
+        id: it.id,
+        trials: it.trials,
+        failures: it.failures,
+        observedFailureRate: it.observedFailureRate,
+        observedFprr: it.observedFprr,
+        continuityAdjusted: it.continuityAdjusted,
+      })),
+      isIsoGrade: false,
+      isCertification: false,
+      means: "At least 2 independent strata (printers/scanners/lines) are required to estimate fleet heterogeneity.",
+    };
+  }
+
+  let sumW = 0;
+  let sumW2 = 0;
+  let sumWY = 0;
+  for (const it of items) {
+    sumW += it.weightFE;
+    sumW2 += it.weightFE * it.weightFE;
+    sumWY += it.weightFE * it.effect;
+  }
+  const thetaFE = sumWY / sumW;
+  const seFE = 1 / Math.sqrt(sumW);
+
+  let Q = 0;
+  for (const it of items) {
+    const d = it.effect - thetaFE;
+    Q += it.weightFE * d * d;
+  }
+  const df = k - 1;
+  const pValueQ = _ctGammaQ(df * 0.5, Q * 0.5);
+  const C = sumW - (sumW2 / sumW);
+  const tau2 = C > 0 ? Math.max(0, (Q - df) / C) : 0;
+  const tau = Math.sqrt(tau2);
+  const i2Pct = Q > df && Q > 0 ? Math.min(100, ((Q - df) / Q) * 100) : 0;
+
+  let sumWRE = 0;
+  let sumWYRE = 0;
+  for (const it of items) {
+    const wRE = 1 / (it.variance + tau2);
+    it.weightRE = wRE;
+    sumWRE += wRE;
+    sumWYRE += wRE * it.effect;
+  }
+  const thetaRE = sumWYRE / sumWRE;
+  const seRE = 1 / Math.sqrt(sumWRE);
+
+  const zCrit = _ctNormalQuantile(1 - alpha / 2);
+  const summarizeEffect = (theta, se) => {
+    const lo = theta - zCrit * se;
+    const hi = theta + zCrit * se;
+    const toRate = (v) => (scale === "logit" ? _ctSigmoid(v) : Math.max(0, Math.min(1, v)));
+    const failRate = toRate(theta);
+    const failLo = toRate(lo);
+    const failHi = toRate(hi);
+    return {
+      estimate: Number(theta.toFixed(6)),
+      se: Number(se.toFixed(6)),
+      ciLow: Number(lo.toFixed(6)),
+      ciHigh: Number(hi.toFixed(6)),
+      pooledFailureRate: Number(failRate.toFixed(6)),
+      failureRateCi: [Number(failLo.toFixed(6)), Number(failHi.toFixed(6))],
+      pooledFprr: Number((1 - failRate).toFixed(6)),
+      fprrCi: [Number((1 - failHi).toFixed(6)), Number((1 - failLo).toFixed(6))],
+    };
+  };
+
+  const heterogeneityLevel = i2Pct >= 75
+    ? "considerable"
+    : (i2Pct >= 50 ? "substantial" : (i2Pct >= 25 ? "moderate" : "low"));
+  const fleetHeterogeneityHigh = i2Pct > highI2Threshold;
+
+  return {
+    algorithm: "dersimonian-laird-meta",
+    scale,
+    continuityCorrection,
+    alpha,
+    k,
+    estimable: true,
+    verdict: fleetHeterogeneityHigh ? "heterogeneous_stratify_fleet" : "homogeneous_poolable",
+    Q: Number(Q.toFixed(6)),
+    df,
+    pValueQ: Number(pValueQ.toPrecision(6)),
+    tau2: Number(tau2.toFixed(6)),
+    tau: Number(tau.toFixed(6)),
+    i2Pct: Number(i2Pct.toFixed(2)),
+    heterogeneityLevel,
+    fleetHeterogeneityHigh,
+    highI2Threshold,
+    fixedEffect: summarizeEffect(thetaFE, seFE),
+    randomEffects: summarizeEffect(thetaRE, seRE),
+    strata: items.map((it) => ({
+      id: it.id,
+      trials: it.trials,
+      failures: it.failures,
+      observedFailureRate: it.observedFailureRate,
+      observedFprr: it.observedFprr,
+      continuityAdjusted: it.continuityAdjusted,
+      weightFixedPct: Number(((it.weightFE / sumW) * 100).toFixed(2)),
+      weightRandomPct: Number(((it.weightRE / sumWRE) * 100).toFixed(2)),
+    })),
+    isIsoGrade: false,
+    isCertification: false,
+    means: "DerSimonian-Laird fleet heterogeneity meta-analysis across printers/scanners/lines; high I^2 indicates hardware/line divergence and warns against pooling into a single plant-wide FPRR.",
+  };
+}
+
+/**
+ * Distinguishes single-run/single-lot co-occurrences (`adjacent_single_run` -> `no_claim`)
+ * from independent cross-run/cross-lot recurrences (`distant_cross_run` -> `systemic_claimable`),
+ * conceptually informed by BioQ `/api/v1/neighbourhood` & `/unexplored` independence gating.
+ */
+function classifyRecurrenceIndependence(events, {
+  runKeys = null,
+  minIndependentRuns = 3,
+} = {}) {
+  if (!Array.isArray(events)) throw new Error("INVALID_RECURRENCE_EVENTS");
+  if (!Number.isSafeInteger(minIndependentRuns) || minIndependentRuns < 2) {
+    throw new Error("INVALID_RECURRENCE_EVENTS");
+  }
+  if (runKeys != null) {
+    if (typeof runKeys === "string") {
+      if (runKeys.trim() === "") throw new Error("INVALID_RECURRENCE_EVENTS");
+    } else if (Array.isArray(runKeys)) {
+      if (runKeys.length === 0 || runKeys.some((k) => typeof k !== "string" || k.trim() === "")) {
+        throw new Error("INVALID_RECURRENCE_EVENTS");
+      }
+    } else if (typeof runKeys !== "function") {
+      throw new Error("INVALID_RECURRENCE_EVENTS");
+    }
+  }
+
+  const nEvents = events.length;
+  if (nEvents === 0) {
+    return {
+      algorithm: "independent-run-recurrence-gate",
+      nEvents: 0,
+      attributedEvents: 0,
+      unattributedEvents: 0,
+      nIndependentRuns: 0,
+      minIndependentRuns,
+      classification: "absent",
+      readiness: "absent",
+      systemicClaimAllowed: false,
+      runDistribution: [],
+      axisCounts: {},
+      singleValueAxes: [],
+      isIsoGrade: false,
+      isCertification: false,
+      means: "No failure events supplied; systemic recurrence cannot be evaluated.",
+    };
+  }
+
+  const trackedAxes = ["runId", "lotId", "ribbonId", "shiftId", "printerId", "lineId"];
+  const axisSets = Object.fromEntries(trackedAxes.map((a) => [a, new Set()]));
+  const runCounts = new Map();
+  let unattributedEvents = 0;
+
+  const extractRunId = (ev) => {
+    if (!ev || typeof ev !== "object") return null;
+    if (typeof runKeys === "function") {
+      const v = runKeys(ev);
+      return v != null && String(v).trim() !== "" ? String(v).trim() : null;
+    }
+    if (typeof runKeys === "string") {
+      const v = ev[runKeys];
+      return v != null && String(v).trim() !== "" ? `${runKeys}:${String(v).trim()}` : null;
+    }
+    if (Array.isArray(runKeys) && runKeys.length > 0) {
+      const parts = [];
+      for (const k of runKeys) {
+        const v = ev[k];
+        if (v != null && String(v).trim() !== "") parts.push(`${k}:${String(v).trim()}`);
+      }
+      return parts.length > 0 ? parts.join("|") : null;
+    }
+    // Auto priority: explicit runId -> lotId -> ribbonId -> composite (printerId|shiftId|lineId)
+    for (const primary of ["runId", "lotId", "ribbonId"]) {
+      const v = ev[primary];
+      if (v != null && String(v).trim() !== "") return `${primary}:${String(v).trim()}`;
+    }
+    const fallback = [];
+    for (const k of ["printerId", "shiftId", "lineId"]) {
+      const v = ev[k];
+      if (v != null && String(v).trim() !== "") fallback.push(`${k}:${String(v).trim()}`);
+    }
+    return fallback.length > 0 ? fallback.join("|") : null;
+  };
+
+  for (const ev of events) {
+    if (!ev || typeof ev !== "object") {
+      unattributedEvents++;
+      continue;
+    }
+    for (const axis of trackedAxes) {
+      const v = ev[axis];
+      if (v != null && String(v).trim() !== "") axisSets[axis].add(String(v).trim());
+    }
+    const rk = extractRunId(ev);
+    if (!rk) {
+      unattributedEvents++;
+      continue;
+    }
+    runCounts.set(rk, (runCounts.get(rk) ?? 0) + 1);
+  }
+
+  const attributedEvents = nEvents - unattributedEvents;
+  const nIndependentRuns = runCounts.size;
+  const axisCounts = {};
+  const singleValueAxes = [];
+  for (const axis of trackedAxes) {
+    const cnt = axisSets[axis].size;
+    if (cnt > 0) {
+      axisCounts[axis] = cnt;
+      if (cnt === 1 && attributedEvents >= 2) {
+        singleValueAxes.push({ axis, value: [...axisSets[axis]][0] });
+      }
+    }
+  }
+
+  const runDistribution = [...runCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([run, count]) => ({ run, count }));
+
+  let classification;
+  let readiness;
+  let systemicClaimAllowed = false;
+  if (attributedEvents === 0) {
+    classification = "unattributed";
+    readiness = "no_claim";
+  } else if (nIndependentRuns === 1) {
+    classification = "adjacent_single_run";
+    readiness = "no_claim";
+  } else if (nIndependentRuns < minIndependentRuns) {
+    classification = "limited_recurrence";
+    readiness = "weak";
+  } else {
+    classification = "distant_cross_run";
+    readiness = "systemic_claimable";
+    systemicClaimAllowed = true;
+  }
+
+  return {
+    algorithm: "independent-run-recurrence-gate",
+    nEvents,
+    attributedEvents,
+    unattributedEvents,
+    nIndependentRuns,
+    minIndependentRuns,
+    classification,
+    readiness,
+    systemicClaimAllowed,
+    runDistribution,
+    axisCounts,
+    singleValueAxes,
+    isIsoGrade: false,
+    isCertification: false,
+    means: "Separates adjacent single-lot/single-run failure bursts (`no_claim` for systemic defects) from distant recurrences across >= minIndependentRuns independent production runs (`systemic_claimable`).",
   };
 }
 
@@ -11938,8 +14420,9 @@ function diagnoseScanDiscrepancy(observation = {}) {
 
 /**
  * Multi-axis diagnostic overlay (`barcode-bqa diagnose`) conceptually informed by BioQ `/api/v1/overlay`
- * and `/api/v1/semantic_search`. Runs up to 6 independent axes without partial failures aborting the report,
- * keeps every score space strictly separate, and emits convergence `leads` only when >=2 independent axes agree.
+ * and `/api/v1/semantic_search`. Runs 6 default core axes plus up to 3 opt-in v0.6.0 axes (periodic defect,
+ * fleet heterogeneity, recurrence independence) without partial failures aborting the report, keeps every
+ * score space strictly separate, and emits convergence `leads` only when >=2 independent axes agree.
  */
 async function overlayLabelDiagnostics(request = {}, {
   includeStress = true,
@@ -11948,6 +14431,9 @@ async function overlayLabelDiagnostics(request = {}, {
   historyRecords = null,
   auditSummary = null,
   observation = null,
+  periodicSamples = null,
+  fleetStrata = null,
+  recurrenceEvents = null,
 } = {}) {
   const panels = [];
   const factorAxes = new Map();
@@ -12185,6 +14671,87 @@ async function overlayLabelDiagnostics(request = {}, {
       metrics: { findingsCount: count, bySeverity: auditSummary.bySeverity ?? null },
       leadTags: [...new Set(leadTags)],
     });
+  }
+
+  // Opt-in Axis 7 (v0.6.0): Periodic hardware defect detection (GLS / Multi-Instrument GLS)
+  if (periodicSamples != null) {
+    try {
+      const per = detectPeriodicDefect(periodicSamples);
+      const leadTags = [];
+      if (per.significant) {
+        leadTags.push("periodic_hardware_defect");
+        addFactor("periodic_hardware_defect", "periodic_defect", `period=${per.dominantPeriod}, power=${per.peakPower}, fap<=${per.fapUpperBound}`);
+        leadTags.push("read_rate_degradation");
+        addFactor("read_rate_degradation", "periodic_defect", `periodic defect at period=${per.dominantPeriod}`);
+      }
+      panels.push({
+        id: "periodic_defect",
+        axis: "periodic_defect",
+        status: "ok",
+        scoreSpace: "periodic_spectral_gls",
+        headline: per.significant
+          ? `Significant periodicity detected (period=${per.dominantPeriod}, power=${per.peakPower}, FAP<=${per.fapUpperBound})`
+          : (per.aliasingWarning
+            ? `Peak at period=${per.dominantPeriod} flagged as sampling-window alias (windowPower=${per.windowPower})`
+            : `No significant periodic hardware defect (peakPower=${per.peakPower}, FAP<=${per.fapUpperBound})`),
+        metrics: per,
+        leadTags: [...new Set(leadTags)],
+      });
+    } catch (err) {
+      panels.push({ id: "periodic_defect", axis: "periodic_defect", status: "error", scoreSpace: "periodic_spectral_gls", headline: err.message, metrics: null, leadTags: [] });
+    }
+  }
+
+  // Opt-in Axis 8 (v0.6.0): Fleet heterogeneity meta-analysis (DerSimonian-Laird)
+  if (fleetStrata != null) {
+    try {
+      const fleet = assessFleetHeterogeneity(fleetStrata);
+      const leadTags = [];
+      if (fleet.fleetHeterogeneityHigh) {
+        leadTags.push("fleet_heterogeneity_high");
+        addFactor("fleet_heterogeneity_high", "fleet_heterogeneity", `I^2=${fleet.i2Pct}% (Q=${fleet.Q}, p=${fleet.pValueQ})`);
+        leadTags.push("read_rate_degradation");
+        addFactor("read_rate_degradation", "fleet_heterogeneity", `heterogeneous fleet I^2=${fleet.i2Pct}%`);
+      }
+      panels.push({
+        id: "fleet_heterogeneity",
+        axis: "fleet_heterogeneity",
+        status: "ok",
+        scoreSpace: "fleet_meta_heterogeneity",
+        headline: fleet.estimable
+          ? `Fleet heterogeneity ${fleet.heterogeneityLevel} (I^2=${fleet.i2Pct}%, Q=${fleet.Q}, p=${fleet.pValueQ})`
+          : `Fleet heterogeneity unmeasured (${fleet.k} stratum)`,
+        metrics: fleet,
+        leadTags: [...new Set(leadTags)],
+      });
+    } catch (err) {
+      panels.push({ id: "fleet_heterogeneity", axis: "fleet_heterogeneity", status: "error", scoreSpace: "fleet_meta_heterogeneity", headline: err.message, metrics: null, leadTags: [] });
+    }
+  }
+
+  // Opt-in Axis 9 (v0.6.0): Independent-run recurrence classification
+  if (recurrenceEvents != null) {
+    try {
+      const rec = classifyRecurrenceIndependence(recurrenceEvents);
+      const leadTags = [];
+      if (rec.systemicClaimAllowed) {
+        leadTags.push("systemic_cross_run_recurrence");
+        addFactor("systemic_cross_run_recurrence", "recurrence_independence", `${rec.nIndependentRuns} independent runs`);
+        leadTags.push("read_rate_degradation");
+        addFactor("read_rate_degradation", "recurrence_independence", `${rec.nEvents} failures across ${rec.nIndependentRuns} independent runs`);
+      }
+      panels.push({
+        id: "recurrence_independence",
+        axis: "recurrence_independence",
+        status: "ok",
+        scoreSpace: "recurrence_run_independence",
+        headline: `Recurrence: ${rec.classification} (${rec.nIndependentRuns} independent run(s), readiness=${rec.readiness})`,
+        metrics: rec,
+        leadTags: [...new Set(leadTags)],
+      });
+    } catch (err) {
+      panels.push({ id: "recurrence_independence", axis: "recurrence_independence", status: "error", scoreSpace: "recurrence_run_independence", headline: err.message, metrics: null, leadTags: [] });
+    }
   }
 
   // Convergence leads: ONLY factors corroborated by >= 2 independent axes (BioQ /overlay pattern)
@@ -12805,7 +15372,7 @@ function installMesBarcodePlugin(config = {}) {
   };
 }
 
-  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
+  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
   if (typeof globalScope !== "undefined") globalScope.MesBarcodeBqa = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);

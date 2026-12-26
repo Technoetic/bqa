@@ -13,6 +13,7 @@
  *   dl-parse  Parse a GS1 Digital Link URI (path or compressed query form) offline
  *   epc       Translate GS1 Digital Link / element string <-> EPC URN & emit EPCIS 2.0.1 ObjectEvent
  *   diagnose  Multi-axis diagnostic overlay (geometry, stress, artwork, thermal, telemetry, elimination)
+ *   periodic  Analyze periodic hardware defects (GLS/MGLS), O(N) bursts, fleet I^2, & run recurrence
  *   artwork   Analyze artwork 660nm contrast / geometry / predicted grade (opt-in, not certification)
  *   breakdown Run the opt-in 90% read-rate breakdown-threshold axes (DataMatrix stress)
  *   status    Offline reader/standard/profile freshness gate and generation ladder
@@ -55,6 +56,10 @@ import {
   clopperPearsonMinSamples,
   clopperPearsonLowerBound,
   anytimeValidLowerBound,
+  detectPeriodicDefect,
+  detectBurstSegmentsLinear,
+  assessFleetHeterogeneity,
+  classifyRecurrenceIndependence,
   BqaError,
   parseStrictJson,
   formatErrorPayload,
@@ -191,7 +196,9 @@ Commands:
              | --epcis-event --payload <dl-or-gs1> [--biz-step commissioning] [--disposition active] [--urn-only]
   diagnose   --payload <str> [--symbology ...] [--printer ...] [--label ...] [--sst ...] [--dots <int>]
              [--orientation picket_fence|ladder] [--no-stress] [--no-artwork] [--observation <json>] [--history <json>] [--json]
-  artwork    --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--iso2024] [--qualify] [--json]
+  periodic   --in <json-file> [--mode all|gls|burst|fleet|recurrence] [--alpha 0.05] [--poisson]
+             [--min-period <num>] [--max-period <num>] [--json]
+  artwork    --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--iso2024] [--robust-reflectance] [--qualify] [--json]
   breakdown  --payload <str> [--symbology DATAMATRIX] [--dots <int>] [--frames 12] [--seed 42]
              [--axis name1,name2] [--target 0.9] [--json]
   status     [--strict] [--now <iso>] [--facts <json-file>] [--json]
@@ -457,9 +464,85 @@ async function main() {
     return;
   }
 
+  if (cmd === "periodic") {
+    const inFile = typeof flags.in === "string" ? flags.in : pos[0];
+    if (!inFile) {
+      throw new BqaError("input.invalid_option", "--in <json-file> is required for periodic.", { where: "/in" });
+    }
+    if (flags.mode !== undefined && typeof flags.mode !== "string") {
+      throw new BqaError("input.invalid_option", "--mode requires a value (all|gls|burst|fleet|recurrence).", { where: "/mode" });
+    }
+    const mode = flags.mode ?? "all";
+    if (!["all", "gls", "burst", "fleet", "recurrence"].includes(mode)) {
+      throw new BqaError("input.invalid_option", `Invalid --mode '${mode}' (expected all|gls|burst|fleet|recurrence).`, { where: "/mode" });
+    }
+    const optNum = (key, fallback) => {
+      if (flags[key] === undefined) return fallback;
+      if (typeof flags[key] !== "string" || !flags[key].trim() || !Number.isFinite(Number(flags[key]))) {
+        throw new BqaError("input.invalid_option", `Invalid numeric option --${key}.`, { where: `/${key}` });
+      }
+      return Number(flags[key]);
+    };
+    const alpha = optNum("alpha", 0.05);
+    const minPeriod = optNum("min-period", null);
+    const maxPeriod = optNum("max-period", null);
+    const doc = parseStrictJson(fs.readFileSync(path.resolve(inFile), "utf8"), { requireObject: false });
+    const samples = Array.isArray(doc) ? doc : (Array.isArray(doc?.samples) ? doc.samples : null);
+    const strata = !Array.isArray(doc) && Array.isArray(doc?.strata) ? doc.strata : null;
+    const events = !Array.isArray(doc) && Array.isArray(doc?.events) ? doc.events : null;
+
+    if (mode === "all" && !samples && !strata && !events) {
+      throw new BqaError("periodic.invalid_input", "mode=all requires an array or an object containing at least one of samples, strata, or events.", { where: "/" });
+    }
+
+    const t0 = performance.now();
+    const out = { version: BQA_ENGINE_VERSION, mode, isIsoGrade: false, isCertification: false };
+    if ((mode === "all" || mode === "gls") && samples) {
+      out.periodic = detectPeriodicDefect(samples, {
+        alpha,
+        minPeriod,
+        maxPeriod,
+        poissonRareMode: flags.poisson ? true : "auto",
+      });
+    } else if (mode === "gls") {
+      throw new BqaError("periodic.invalid_input", "mode=gls requires an array or { samples: [...] }.", { where: "/samples" });
+    }
+    if ((mode === "all" || mode === "burst") && samples) {
+      out.bursts = detectBurstSegmentsLinear(samples, {
+        alpha,
+        sortByTime: Boolean(flags["sort-by-time"]),
+      });
+    } else if (mode === "burst") {
+      throw new BqaError("periodic.invalid_input", "mode=burst requires an array or { samples: [...] }.", { where: "/samples" });
+    }
+    if ((mode === "all" || mode === "fleet") && strata) {
+      out.fleet = assessFleetHeterogeneity(strata, { alpha });
+    } else if (mode === "fleet") {
+      throw new BqaError("periodic.invalid_input", "mode=fleet requires { strata: [...] }.", { where: "/strata" });
+    }
+    if ((mode === "all" || mode === "recurrence") && events) {
+      out.recurrence = classifyRecurrenceIndependence(events);
+    } else if (mode === "recurrence") {
+      throw new BqaError("periodic.invalid_input", "mode=recurrence requires { events: [...] }.", { where: "/events" });
+    }
+    const elapsed = performance.now() - t0;
+    out.provenance = buildProvenanceEnvelope({
+      dataset: "bqa.cli.periodic",
+      source: "computed",
+      cached: false,
+      inputs: [mode],
+      computedMs: elapsed,
+      servedMs: elapsed,
+      version: BQA_ENGINE_VERSION,
+    });
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
   if (cmd === "artwork") {
     const pngPath = typeof flags.png === "string" ? flags.png : pos[0];
     const iso2024Metrics = Boolean(flags.iso2024);
+    const robustReflectance = Boolean(flags["robust-reflectance"]);
     let result;
     let source;
     let qualification = null;
@@ -479,6 +562,7 @@ async function main() {
         symbology: flags.symbology ?? null,
         moduleDots: flags.dots !== undefined ? Number(flags.dots) : null,
         iso2024Metrics,
+        robustReflectance,
       });
       if (flags.qualify) {
         if (typeof flags.expected !== "string" || !flags.expected) {
@@ -502,6 +586,7 @@ async function main() {
         pixels: gray, width: a.widthDots, height: a.heightDots,
         dotsPerMm: a.dotsPerMm, symbology: a.symbology, moduleDots: a.moduleDots,
         iso2024Metrics,
+        robustReflectance,
       });
       if (flags.qualify) {
         qualification = await runQualify(gray, a.widthDots, a.heightDots, payload, a.symbology);

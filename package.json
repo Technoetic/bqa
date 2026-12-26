@@ -1,7 +1,7 @@
 {
   "name": "mes-barcode-bqa",
-  "version": "0.5.0",
-  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. v0.5.0 adds SAVi anytime-valid LCL, E-detector & Bayesian Blocks shift detection, Holm-Bonferroni & permutation null, multi-axis diagnose overlay & elimination, GF(256) RS erasure/UEC decoder, ISO/IEC 15415:2024 metrics, EPC URN/EPCIS 2.0.1 bridge, REST /ready & /diagnose, and SOURCE_DATE_EPOCH.",
+  "version": "0.6.0",
+  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. v0.6.0 adds GLS/Multi-Instrument GLS periodic defect detection with rare-Poisson FAP, O(N) burst segmentation, DerSimonian-Laird fleet heterogeneity, independent-run recurrence gating, DONUTS 1D sub-pixel lucky stacking, regularized 1D Richardson-Lucy deconvolution, Robust Chauvenet glare reflectance, and Modified Radon orientation estimation.",
   "type": "module",
   "license": "MIT",
   "engines": {

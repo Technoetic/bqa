@@ -46,6 +46,7 @@ test("Process & license isolation: lib/ and vendor/ contain zero GPL/external or
     { label: "GPL bashrc2/datamatrix import or bundle", re: /\b(?:from|import|require)\s*\(?["'][^"']*bashrc2[^"']*["']/i },
     { label: "External C oracle gs1encoders / zbar / zint / libdmtx import", re: /\b(?:from|import|require)\s*\(?["'][^"']*(?:gs1encoders|libgs1|zbar|zint|libdmtx)[^"']*["']/i },
     { label: "Upstream axionMultiPhysics code import", re: /\b(?:from|import|require)\s*\(?["'][^"']*axionMultiPhysics[^"']*["']/i },
+    { label: "UNC Non-Commercial robust-outlier-rejection import", re: /\b(?:from|import|require)\s*\(?["'][^"']*(?:robust-outlier-rejection|nickk124)[^"']*["']/i },
     { label: "Remote CDN loader (jsdelivr/unpkg/cdnjs)", re: /https?:\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com)/i },
     { label: "GPL license header copied into lib/", re: /GNU GENERAL PUBLIC LICENSE/i },
   ];
@@ -76,4 +77,6 @@ test("docs/references.md documents clean-room concept-only boundaries for GPL an
   assert.match(refs, /GPL-3\.0/i, "docs/references.md must disclose GPL-3.0 license boundary");
   assert.match(refs, /bsafdi\/axionMultiPhysics/i, "docs/references.md must cite bsafdi/axionMultiPhysics");
   assert.match(refs, /BSD-3-Clause/i, "docs/references.md must disclose BSD-3-Clause conceptual reference boundary");
+  assert.match(refs, /nickk124\/robust-outlier-rejection/i, "docs/references.md must cite nickk124/robust-outlier-rejection");
+  assert.match(refs, /UNC Non-Commercial/i, "docs/references.md must disclose UNC Non-Commercial conceptual-only boundary");
 });
