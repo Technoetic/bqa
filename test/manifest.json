@@ -30,6 +30,8 @@
     "v050-diagnose-rs-erasure-artwork.test.mjs",
     "v050-epc-rest-and-property-metamorphic.test.mjs",
     "v050-sequential-stats-and-contracts.test.mjs",
+    "v060-periodic-and-heterogeneity.test.mjs",
+    "v060-vision-lucky-rl-rcr-radon.test.mjs",
     "verifier-parameters-strict.test.mjs",
     "vision-cascade.test.mjs"
   ],

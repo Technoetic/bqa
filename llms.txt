@@ -1,4 +1,4 @@
-# BarcodeQA (`mes-barcode-bqa`) v0.5.0 — LLM & Operator Navigation Guide
+# BarcodeQA (`mes-barcode-bqa`) v0.6.0 — LLM & Operator Navigation Guide
 
 > Zero-runtime-dependency industrial Barcode Quality Assurance (BQA) engine for Web MES, thermal transfer printers (TPCL / ZPL II), GS1 Release 26.0 / GS1 Digital Link / EPC URN / EPCIS 2.0.1, and offline barcode verification.
 > Runs on Node.js >= 22.16.0 (ESM) and browsers (`dist/mes-barcode-bqa.mjs`, `dist/mes-barcode-bqa.global.js`). `lib/core/*` has zero `node:*` imports.
@@ -8,8 +8,8 @@
 1. **Integer-Dot Alignment (Zero Fractional Pitch):** Physical X-dimension is `X = moduleDots / dotsPerMm`. Fractional `moduleDots` and impossible `(printer, SST)` combinations (such as GS1 SST 4 on 203 dpi / 8.0 dpmm) are rejected before printing.
 2. **Pre-Print 6-Gate Approval + Independent Round-Trip Verification:** Every approved symbol is decoded back from its rendered 1-bit bitmap by independent internal decoders plus the pinned embedded offline reader (`vendor/zxing-reader.mjs`) with zero repair enabled.
 3. **Strict Duplicate-Key JSON Parsing & Spotlighting:** REST (`lib/server/bqa-server.mjs`) and CLI JSON inputs (`explain --in`, `patch`, `status --facts`, `diagnose`) reject duplicate object keys with `json.duplicate_key` and RFC 6901 `where` pointers; untrusted barcode payload strings are wrapped via `spotlightUntrustedData` (`kind: "untrusted_data"`).
-4. **Error Codes & Non-Refusal Findings:** Single-source registry in `lib/core/diagnostics.mjs`, generated into `docs/reference/error-codes.md` (35 codes). Diagnostic `info` / `warning` findings are carried separately from fatal refusals.
-5. **Statistical Rigor & Separate Score Spaces:** Fixed-sample Clopper–Pearson LCL (`clopperPearsonLowerBound`), anytime-valid SAVi confidence sequences (`anytimeValidLowerBound`), Shiryaev–Roberts E-detectors (`runEDetectorShift`), Bernoulli Bayesian Blocks (`detectBayesianBlocks`), Holm–Bonferroni + permutation null (`detectLayerDisagreement`), and statistical/print readiness gates (`assessStatisticalReadiness`, `assessPrintReadiness`) never pool heterogeneous score spaces or conflate observational rates with physical ISO grades.
+4. **Error Codes & Non-Refusal Findings:** Single-source registry in `lib/core/diagnostics.mjs`, generated into `docs/reference/error-codes.md` (38 codes). Diagnostic `info` / `warning` findings are carried separately from fatal refusals.
+5. **Statistical Rigor & Separate Score Spaces:** Fixed-sample Clopper–Pearson LCL (`clopperPearsonLowerBound`), anytime-valid SAVi confidence sequences (`anytimeValidLowerBound`), Shiryaev–Roberts E-detectors (`runEDetectorShift`), Bernoulli Bayesian Blocks (`detectBayesianBlocks`), GLS / Multi-Instrument GLS periodic defect detection with window-aliasing & rare-Poisson FAP guards (`detectPeriodicDefect`), O(N) burst segmentation (`detectBurstSegmentsLinear`), DerSimonian–Laird fleet heterogeneity (`assessFleetHeterogeneity`), independent-run recurrence gating (`classifyRecurrenceIndependence`), Holm–Bonferroni + permutation null (`detectLayerDisagreement`), and statistical/print readiness gates (`assessStatisticalReadiness`, `assessPrintReadiness`) never pool heterogeneous score spaces or conflate observational rates with physical ISO grades.
 6. **Evidence Boundaries (Never Conflate Columns):**
    - `self_consistency`: deterministic encoder/decoder round-trip, G0 byte-reproducibility, unit/property/metamorphic tests.
    - `synthetic_stress`: 13-axis degradation stress profile (`degrade`), 90% synthetic read-rate breakdown sweep (`breakdown`), and thermal orientation dead-dot physics (`degDeadDotOrientation`).
@@ -28,8 +28,9 @@
 - `gs1 --payload <str> [--kinds GS1_DIGITAL_LINK] [--json]` — Parse & validate GS1 Release 26.0 / MES compound payloads.
 - `dl-parse --payload <uri> [--require-https] [--compressed auto|true|false] [--json]` — Parse GS1 Digital Link URIs (path or compressed query) offline.
 - `epc --to-urn <dl-or-gs1> [--gcp-len 7] | --to-dl <urn> [--origin ...] | --epcis-event --payload <dl-or-gs1>` — Offline GS1 TDS 2.3 EPC URN ↔ Digital Link translator and EPCIS 2.0.1 JSON-LD `ObjectEvent` builder.
-- `diagnose --payload <str> [--symbology ...] [--printer ...] [--label ...] [--dots <int>] [--orientation picket_fence|ladder] [--no-stress] [--no-artwork] [--observation <json>] [--history <json>]` — Multi-axis non-failing diagnostic overlay (6 separate score spaces, >=2-axis convergence leads, ordinary-explanation elimination, 3-way replay, spotlighted payload).
-- `artwork --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--iso2024] [--qualify] [--json]` — Opt-in heuristic 660 nm contrast, ISO/IEC 15415:2024 PG/ANU/GNU/MOD-RM breakdown, and 3-stage multi-scale qualification (`experimental`; not ISO verifier certification).
+- `diagnose --payload <str> [--symbology ...] [--printer ...] [--label ...] [--dots <int>] [--orientation picket_fence|ladder] [--no-stress] [--no-artwork] [--observation <json>] [--history <json>]` — Multi-axis non-failing diagnostic overlay (6 default + 3 opt-in v0.6.0 separate score spaces, >=2-axis convergence leads, ordinary-explanation elimination, 3-way replay, spotlighted payload).
+- `periodic --in <json-file> [--mode all|gls|burst|fleet|recurrence] [--alpha 0.05] [--poisson] [--min-period <num>] [--max-period <num>] [--json]` — Offline periodic hardware defect scan (GLS / Multi-Instrument GLS + rare-Poisson FAP + window aliasing), O(N) linear burst segmentation, DerSimonian–Laird fleet heterogeneity (Q/tau^2/I^2), and independent-run recurrence gating.
+- `artwork --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--iso2024] [--robust-reflectance] [--qualify] [--json]` — Opt-in heuristic 660 nm contrast, ISO/IEC 15415:2024 PG/ANU/GNU/MOD-RM breakdown, RCR glare-resistant reflectance (`--robust-reflectance`), and 3-stage multi-scale qualification (`experimental`; not ISO verifier certification).
 - `breakdown --payload <str> [--symbology DATAMATRIX] [--dots <int>] [--frames 12] [--seed 42] [--axis ...] [--target 0.9] [--json]` — Opt-in synthetic 90% read-rate breakdown-threshold sweep (`experimental`).
 - `status [--strict] [--now <iso>] [--facts <json-file>] [--json]` — Offline reader/standard/profile freshness gate and generation ladder (honors `SOURCE_DATE_EPOCH`).
 - `degrade --payload <str> [--symbology ...] [--dots <int>] [--max-no-reads 0..13]` — Run all 13 deterministic degradation stress tests.
@@ -45,24 +46,25 @@
 
 - `npm run verify` — Full local gate (browser bundle freshness, doc/link/table parity, anti-silent-skip test manifest, G0 3-tier compat check, 311-label suite, 40-scene camera suite, 24 Digital Link cases, 162 breakdown frames, quick smoke benchmark, standard & extended benchmarks).
 - `node scripts/g0-compat.mjs check` — G0 3-tier compatibility gate (Tier A CLI + refusal corpus, Tier B double-run path-length byte reproducibility with monotonically shrinking `test/compat/masks.json`, Tier C structural/numeric comparison).
-- `node scripts/check-test-manifest.mjs run` — Executes every required test file in `test/manifest.json` (30 files, 139 tests) and fails closed on any silent skip (`coverage_lost`).
+- `node scripts/check-test-manifest.mjs run` — Executes every required test file in `test/manifest.json` (32 files, 154 tests) and fails closed on any silent skip (`coverage_lost`).
 - `node scripts/bench-runner.mjs list|show|run|report|compare` — Prescribed-before-execution benchmark harness with SHA-256 input pinning, 4 separated evidence columns, `SOURCE_DATE_EPOCH` provenance, and 8-class generational revisit diff.
 - `node scripts/gen-error-codes.mjs --check` — Verifies `docs/reference/error-codes.md` matches `ERROR_CODE_CATALOGUE` byte-for-byte.
 
 ## Key Files
 
 - `lib/core/index.mjs` — Isomorphic core entry point (zero `node:*` imports).
-- `lib/core/diagnostics.mjs` — Error code catalogue (35 codes), `BqaError`, `parseStrictJson`, `makeFinding`, `BQA_TEST_FAULT`, `resolveDeterministicNow` (`SOURCE_DATE_EPOCH`), `buildProvenanceEnvelope`.
-- `lib/core/diagnose.mjs` — Multi-axis `overlayLabelDiagnostics`, `diagnoseScanDiscrepancy`, `spotlightUntrustedData`, `buildReplayCommands`.
+- `lib/core/diagnostics.mjs` — Error code catalogue (38 codes), `BqaError`, `parseStrictJson`, `makeFinding`, `BQA_TEST_FAULT`, `resolveDeterministicNow` (`SOURCE_DATE_EPOCH`), `buildProvenanceEnvelope`.
+- `lib/core/diagnose.mjs` — Multi-axis `overlayLabelDiagnostics` (6 core + 3 opt-in v0.6.0 panels), `diagnoseScanDiscrepancy`, `spotlightUntrustedData`, `buildReplayCommands`.
 - `lib/core/rs-erasure.mjs` — Pure GF(256) Reed-Solomon error-and-erasure decoder (`2e + s <= ecCount`, QR `0x11d/fcr=0` & Data Matrix `0x12d/fcr=1`) + ISO/IEC 15415 UEC grader.
 - `lib/core/digital-link.mjs` — Offline GS1 Digital Link parser/builder, TDS 2.3 EPC URN translator, and EPCIS 2.0.1 JSON-LD `ObjectEvent` builder.
-- `lib/core/telemetry.mjs` — 8-KPI tracker, Clopper–Pearson LCL, SAVi anytime-valid LCL, Shiryaev–Roberts E-detector, Bernoulli Bayesian Blocks, statistical readiness gate.
-- `lib/core/contracts.mjs` — Matched controls, multi-layer status, Holm–Bonferroni + permutation null disagreement, pre-print readiness, 8-class revisit classifier, freshness gate.
+- `lib/core/telemetry.mjs` — 8-KPI tracker, Clopper–Pearson LCL, SAVi anytime-valid LCL, Shiryaev–Roberts E-detector, Bernoulli Bayesian Blocks, GLS/Multi-Instrument GLS periodic defect detector (`detectPeriodicDefect`), O(N) burst segmentation (`detectBurstSegmentsLinear`), statistical readiness gate.
+- `lib/core/contracts.mjs` — Matched controls, multi-layer status, Holm–Bonferroni + permutation null disagreement, DerSimonian–Laird fleet heterogeneity (`assessFleetHeterogeneity`), independent-run recurrence gate (`classifyRecurrenceIndependence`), pre-print readiness, 8-class revisit classifier, freshness gate.
 - `lib/core/design-tools.mjs` — `explainLabelRequest`, `buildBqaJsonSchema`, `applyAtomicJsonPatch`.
-- `lib/core/vision.mjs` — 3-tier adaptive vision cascade (`recordAttempts` trace + `faultHook`).
+- `lib/core/vision.mjs` — 3-tier adaptive vision cascade (`recordAttempts` trace, `faultHook`, opt-in `deconvolve1D` & `radonOrientation`), DONUTS 1D alignment (`estimateShift1DProjection`), Hybrid Lucky Stacking (`luckyStackFrames`), 1D regularized RL deconvolution (`deconvolve1DScanline`), Modified Radon orientation (`estimateOrientationRadon`).
+- `lib/core/artwork.mjs` — Heuristic 660 nm contrast, ISO 15415:2024 metrics, multi-scale qualification, and Robust Chauvenet Rejection glare reflectance (`robustChauvenetFilter`, `robustReflectanceBounds`).
 - `lib/core/approve.mjs` — 6-gate pre-print approval & pixel-exact SVG/PNG emission.
 - `lib/server/bqa-server.mjs` — Loopback-only HTTP server with `/ready`, `/diagnose`, compute budget guard, and provenance envelopes.
-- `docs/reference/error-codes.md` — Generated error code catalogue (35 codes).
+- `docs/reference/error-codes.md` — Generated error code catalogue (38 codes).
 - `docs/verification.md` — Verification methodology and evidence boundaries.
-- `docs/standards-and-math.md` — GS1 / ISO geometry, integer-dot math, Clopper-Pearson & SAVi LCL, RS erasure, EPC/EPCIS.
-- `docs/references.md` — Numbered bibliography (72 references) and license boundaries.
+- `docs/standards-and-math.md` — GS1 / ISO geometry, integer-dot math, Clopper-Pearson & SAVi LCL, RS erasure, EPC/EPCIS, GLS/PDRS/DerSimonian-Laird, DONUTS/Lucky/RL/RCR/Radon.
+- `docs/references.md` — Numbered bibliography (86 references) and license boundaries.
