@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="364" viewBox="0 0 640 364" role="img" font-size="18" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Malgun Gothic', sans-serif">
+<!-- md-viz svg light -->
+  <title>BarcodeQA가 CODE128 "LOT-007"의 정수 도트 후보 4개를 13종 손상 시험으로 비교해 3도트를 추천하고 승인합니다</title>
+  <desc>70×30 mm 라벨과 8.0 dpmm 프린터에서 2도트는 10/13, 3도트는 13/13(추천·승인), 4도트는 12/13을 통과하고 5도트는 유효 폭 66 mm 초과로 제외됩니다. 승인된 3도트 결과는 3중 원본 대조를 거쳐 SVG, 1-bit PNG, TPCL/ZPL로 발행합니다.</desc>
+  <rect width="640" height="364" rx="12" fill="#ffffff"/>
+
+  <!-- Input header -->
+  <text x="20" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="700" fill="#1f2328">CODE128 "LOT-007"</text>
+  <text x="620" y="34" text-anchor="end" fill="#59636e">70×30 mm · 8.0 dpmm (203 dpi)</text>
+  <path d="M20 48H620" stroke="#e6eaef" stroke-width="1.5" fill="none"/>
+
+  <!-- Column headers -->
+  <g fill="#59636e">
+    <text x="20" y="76">도트 후보</text>
+    <text x="134" y="76">13종 손상 시험</text>
+    <text x="404" y="76">추천 · 승인 결과</text>
+  </g>
+
+  <!-- Row 1: 2 dot (10/13) -->
+  <rect x="20" y="90" width="354" height="58" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+  <text x="34" y="115" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">2 dot</text>
+  <text x="34" y="138" fill="#59636e">0.250 mm</text>
+  <rect x="134" y="102" width="156" height="14" rx="3" fill="#e6eaef"/>
+  <rect x="134" y="102" width="120" height="14" rx="3" fill="#8c959f"/>
+  <text x="360" y="115" text-anchor="end" fill="#59636e">10/13</text>
+  <text x="134" y="138" fill="#59636e">미판독 3 · 번짐·수축·배율</text>
+
+  <!-- Row 2: 3 dot (13/13, recommended) -->
+  <rect x="20" y="156" width="354" height="58" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <rect x="20" y="156" width="6" height="58" rx="3" fill="#0969da"/>
+  <text x="34" y="181" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="700" fill="#0969da">3 dot</text>
+  <text x="34" y="204" fill="#1f2328">0.375 mm</text>
+  <rect x="134" y="168" width="156" height="14" rx="3" fill="#e6eaef"/>
+  <rect x="134" y="168" width="156" height="14" rx="3" fill="#0969da"/>
+  <text x="360" y="181" text-anchor="end" font-weight="700" fill="#0969da">13/13</text>
+  <text x="134" y="204" font-weight="600" fill="#1f2328">추천 · 49.5 mm · 오독 0</text>
+
+  <!-- Row 3: 4 dot (12/13) -->
+  <rect x="20" y="222" width="354" height="58" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+  <text x="34" y="247" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#1f2328">4 dot</text>
+  <text x="34" y="270" fill="#59636e">0.500 mm</text>
+  <rect x="134" y="234" width="156" height="14" rx="3" fill="#e6eaef"/>
+  <rect x="134" y="234" width="144" height="14" rx="3" fill="#8c959f"/>
+  <text x="360" y="247" text-anchor="end" fill="#59636e">12/13</text>
+  <text x="134" y="270" fill="#59636e">미판독 1 · 0.45x 배율</text>
+
+  <!-- Row 4: 5 dot (DOES_NOT_FIT) -->
+  <rect x="20" y="288" width="354" height="58" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-dasharray="5 4"/>
+  <text x="34" y="313" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="600" fill="#59636e">5 dot</text>
+  <text x="34" y="336" fill="#59636e">0.625 mm</text>
+  <text x="134" y="313" font-weight="600" fill="#cf222e">제외 · DOES_NOT_FIT</text>
+  <text x="134" y="336" fill="#59636e">유효 폭 66 mm 초과</text>
+
+  <!-- Connector arrow from 3 dot to approval card -->
+  <path d="M374 185H395" stroke="#0969da" stroke-width="2.5" fill="none"/>
+  <polygon points="393,179 403,185 393,191" fill="#0969da"/>
+
+  <!-- Right approval output card -->
+  <rect x="404" y="90" width="216" height="256" rx="8" fill="#f6f8fa" stroke="#0969da" stroke-width="1.5"/>
+  <rect x="404" y="90" width="216" height="6" rx="3" fill="#0969da"/>
+  <text x="420" y="124" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="700" fill="#0969da">approve --dots 3</text>
+
+  <!-- Crisp barcode preview with quiet zones -->
+  <rect x="420" y="138" width="184" height="54" rx="4" fill="#ffffff" stroke="#d1d9e0"/>
+  <g fill="#1f2328" shape-rendering="crispEdges">
+    <rect x="442" y="147" width="6" height="36"/>
+    <rect x="451" y="147" width="3" height="36"/>
+    <rect x="459" y="147" width="9" height="36"/>
+    <rect x="474" y="147" width="3" height="36"/>
+    <rect x="480" y="147" width="6" height="36"/>
+    <rect x="492" y="147" width="3" height="36"/>
+    <rect x="501" y="147" width="9" height="36"/>
+    <rect x="513" y="147" width="3" height="36"/>
+    <rect x="522" y="147" width="6" height="36"/>
+    <rect x="531" y="147" width="9" height="36"/>
+    <rect x="546" y="147" width="3" height="36"/>
+    <rect x="552" y="147" width="6" height="36"/>
+    <rect x="564" y="147" width="3" height="36"/>
+    <rect x="570" y="147" width="9" height="36"/>
+  </g>
+
+  <text x="420" y="221" font-weight="700" fill="#1a7f37">3중 원본 대조 통과</text>
+  <text x="420" y="247" fill="#59636e">T-distance · Naive</text>
+  <text x="420" y="271" fill="#59636e">내장 ZXing WASM</text>
+  <path d="M420 286H604" stroke="#d1d9e0" stroke-width="1" fill="none"/>
+  <text x="420" y="311" font-weight="600" fill="#1f2328">SVG · 1-bit PNG</text>
+  <text x="420" y="335" fill="#59636e">TPCL · ZPL 발행</text>
+</svg>

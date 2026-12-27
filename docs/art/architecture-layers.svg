@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="419" viewBox="0 0 640 419" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<!-- md-viz layers light -->
+<title>브라우저·CLI·REST가 핵심 엔진을 공유합니다</title>
+<desc>브라우저·CLI·REST가 핵심 엔진을 공유합니다. 워크벤치: HTML 단일 파일; CLI (22명령): barcode-bqa.mjs; REST API: 127.0.0.1:4318; 인쇄 승인: 8형식·정수도트, → 내장 ZXing, → 프린터 · MES (호스트); 비전 · 진단: T-dist·15선·6축, → 내장 ZXing; 입력 · 감사: IME·0x1D·21통제, → 프린터 · MES (호스트); 내장 ZXing: 오프라인 WASM; 프린터 · MES (호스트): TPCL/ZPL 전송 · 교정 ISO 검증기</desc>
+<rect x="0.75" y="0.75" width="638.5" height="417.5" rx="12" fill="#ffffff"/>
+<rect x="20" y="16" width="190.67" height="72" fill="#f6f8fa" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="115.33" y="45.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">워크벤치</text>
+<text x="115.33" y="69.64" font-size="18" fill="#59636e" text-anchor="middle">HTML 단일 파일</text>
+<rect x="224.67" y="16" width="190.67" height="72" fill="#f6f8fa" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="320" y="45.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">CLI (22명령)</text>
+<text x="320" y="69.64" font-size="18" fill="#59636e" text-anchor="middle">barcode-bqa.mjs</text>
+<rect x="429.33" y="16" width="190.67" height="72" fill="#f6f8fa" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="524.67" y="45.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">REST API</text>
+<text x="524.67" y="69.64" font-size="18" fill="#59636e" text-anchor="middle">127.0.0.1:4318</text>
+<path d="M115.33 91L115.33 116" fill="none" stroke="#59636e" stroke-width="2" stroke-linejoin="round"/><path d="M109.33 110H121.33L115.33 118Z" fill="#59636e"/>
+<path d="M320 91L320 116" fill="none" stroke="#59636e" stroke-width="2" stroke-linejoin="round"/><path d="M314 110H326L320 118Z" fill="#59636e"/>
+<path d="M524.67 91L524.67 116" fill="none" stroke="#59636e" stroke-width="2" stroke-linejoin="round"/><path d="M518.67 110H530.67L524.67 118Z" fill="#59636e"/>
+<rect x="20" y="122" width="600" height="127" fill="#ddf4ff" rx="12" stroke="#0969da" stroke-width="1.5"/>
+<text x="320" y="151.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">lib/core · lib/audit (런타임 의존성 0)</text>
+<rect x="34" y="163" width="181.33" height="72" fill="#ffffff" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="124.67" y="192.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">인쇄 승인</text>
+<text x="124.67" y="216.64" font-size="18" fill="#59636e" text-anchor="middle">8형식·정수도트</text>
+<rect x="229.33" y="163" width="181.33" height="72" fill="#ffffff" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="320" y="192.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">비전 · 진단</text>
+<text x="320" y="216.64" font-size="18" fill="#59636e" text-anchor="middle">T-dist·15선·6축</text>
+<rect x="424.67" y="163" width="181.33" height="72" fill="#ffffff" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="515.33" y="192.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">입력 · 감사</text>
+<text x="515.33" y="216.64" font-size="18" fill="#59636e" text-anchor="middle">IME·0x1D·21통제</text>
+<path d="M115.33 252L115.33 291" fill="none" stroke="#59636e" stroke-width="2" stroke-linejoin="round"/><path d="M109.33 285H121.33L115.33 293Z" fill="#59636e"/>
+<path d="M515.33 252L515.33 291" fill="none" stroke="#59636e" stroke-width="2" stroke-linejoin="round"/><path d="M509.33 285H521.33L515.33 293Z" fill="#59636e"/>
+<path d="M139.33 252L139.33 261L240.67 261L240.67 291" fill="none" stroke="#59636e" stroke-width="2" stroke-linejoin="round"/><path d="M234.67 285H246.67L240.67 293Z" fill="#59636e"/>
+<path d="M320 252L320 275L194.67 275L194.67 291" fill="none" stroke="#59636e" stroke-width="2" stroke-linejoin="round"/><path d="M188.67 285H200.67L194.67 293Z" fill="#59636e"/>
+<rect x="20" y="297" width="190.67" height="72" fill="#f6f8fa" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="115.33" y="326.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">내장 ZXing</text>
+<text x="115.33" y="350.64" font-size="18" fill="#59636e" text-anchor="middle">오프라인 WASM</text>
+<rect x="224.67" y="297" width="395.33" height="72" fill="#f6f8fa" rx="10" stroke="#d1d9e0" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="422.33" y="326.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">프린터 · MES (호스트)</text>
+<text x="422.33" y="350.64" font-size="18" fill="#59636e" text-anchor="middle">TPCL/ZPL 전송 · 교정 ISO 검증기</text>
+<text x="20" y="398.64" font-size="18" fill="#59636e">lib/core/*는 node:* 임포트 0건 · 전송과 실물 검증은 호스트 담당</text>
+</svg>
