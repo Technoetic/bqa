@@ -26,5 +26,5 @@
 <path data-from="200.82" data-to="384.47" d="M200.82 235H380.47Q384.47 235 384.47 239V251Q384.47 255 380.47 255H200.82Z" fill="#0969da"/>
 <text x="418.94" y="252" font-size="20" fill="#1f2328" font-weight="600">87.4% (1,091/1,248)</text>
 <line x1="200.82" y1="83" x2="200.82" y2="263" stroke="#8c959f" stroke-width="1.5"/>
-<text x="20" y="291.64" font-size="18" fill="#59636e">출처: scripts/benchmark-labels.mjs (합성 수치, 현장 판독률 아님)</text>
+<text x="20" y="291.64" font-size="18" fill="#59636e">benchmark-labels.mjs · 0.2.0~0.6.0 동일 수치 (현장 판독률 아님)</text>
 </svg>

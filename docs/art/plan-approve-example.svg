@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 364" font-size="18" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Malgun Gothic', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="364" viewBox="0 0 640 364" role="img" font-size="18" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Malgun Gothic', sans-serif">
 <!-- md-viz svg light -->
   <title>BarcodeQA가 CODE128 "LOT-007"의 정수 도트 후보 4개를 13종 손상 시험으로 비교해 3도트를 추천하고 승인합니다</title>
   <desc>70×30 mm 라벨과 8.0 dpmm 프린터에서 2도트는 10/13, 3도트는 13/13(추천·승인), 4도트는 12/13을 통과하고 5도트는 유효 폭 66 mm 초과로 제외됩니다. 승인된 3도트 결과는 3중 원본 대조를 거쳐 SVG, 1-bit PNG, TPCL/ZPL로 발행합니다.</desc>

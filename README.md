@@ -37,13 +37,13 @@ node scripts/barcode-bqa.mjs approve --payload LOT-007 --dots 3 --stress --max-n
 
 | 원하는 작업 | 사용할 명령 · 기능 |
 | --- | --- |
-| 정수 도트 비교 · 6단계 인쇄 전 승인 | `plan`, `approve` ([명령줄](#명령줄)) |
+| 정수 도트 비교 · 사전 검증 · 6단계 승인 | `plan`, `validate`, `approve`, `degrade`, `profiles` ([명령줄](#명령줄)) |
 | 프린터 명령 생성 (TPCL · ZPL II) | `tpcl`, `zpl` ([명령줄](#명령줄)) |
-| GS1 Digital Link · EPC URN · EPCIS 변환 | `dl-parse`, `epc` ([명령줄](#명령줄)) |
+| GS1 · Digital Link · EPC URN · EPCIS | `gs1`, `dl-parse`, `epc` ([명령줄](#명령줄)) |
 | 다축 진단 · 주기 결함 · 아트워크 · 한계점 | `diagnose`, `periodic`, `artwork`, `breakdown` ([명령줄](#명령줄)) |
-| 첫 판독률 신뢰하한 · MES 소스 21개 통제 감사 | `lcl`, `check` ([명령줄](#명령줄)) |
-| 설정 출처 · JSON 스키마 · 원자적 패치 · 신선도 | `explain`, `schema`, `patch`, `status` ([명령줄](#명령줄)) |
-| 전체 회귀·카메라·벤치마크 검증 재현 | `npm run verify` ([반복 가능한 시험](#반복-가능한-시험)) |
+| 첫 판독률 신뢰하한 · MES 21개 통제 감사 | `lcl`, `check` ([명령줄](#명령줄)) |
+| 로컬 REST 서버 · 설정 출처 · 스키마 · 패치 · 신선도 | `serve`, `explain`, `schema`, `patch`, `status` ([명령줄](#명령줄)) |
+| 오프라인 워크벤치 · 전체 회귀 검증 | `demo` ([오프라인으로 사용하기](#오프라인으로-사용하기)), `npm run verify` ([반복 가능한 시험](#반복-가능한-시험)) |
 
 ## 구조와 추적 흐름
 
@@ -60,16 +60,16 @@ node scripts/barcode-bqa.mjs approve --payload LOT-007 --dots 3 --stress --max-n
 
 ```mermaid
 sequenceDiagram
-    participant M as "MES"
-    participant B as "BarcodeQA"
-    participant F as "프린터 · 스캐너"
-    participant T as "8계층 집계"
-    M->>B: "plan / approve (원문 · 프린터 · 라벨)"
-    B-->>M: "정수 도트 승인 · SHA-256 · TPCL/ZPL"
-    M->>F: "라벨 인쇄 및 물리 스캔 (triggerId)"
-    F->>B: "사진 판독 · HID/Web Serial 입력"
-    B-->>M: "형식·바이트 대조 (오독 차단 · 0x1D·IME 복구)"
-    M->>T: "DB 커밋 확인 후 첫 시도·실패 계층 기록"
+    participant M as MES
+    participant B as BarcodeQA
+    participant F as 프린터·스캐너
+    participant T as 8계층 집계
+    M->>B: plan / approve<br/>원문·프린터·라벨
+    B-->>M: 정수 도트 승인<br/>SHA-256 · TPCL/ZPL
+    M->>F: 라벨 인쇄·스캔<br/>triggerId
+    F->>B: 사진 판독·입력<br/>HID / Web Serial
+    B-->>M: 형식·바이트 대조<br/>오독 차단·0x1D·IME
+    M->>T: DB 커밋 확인<br/>첫 시도·실패 기록
 ```
 
 ## 명령줄
@@ -137,12 +137,12 @@ npm run verify
 <!-- md-viz:start:benchmark-misses -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/art/benchmark-misses-dark.svg">
-  <img src="docs/art/benchmark-misses.svg" width="640" alt="미판독 189건은 번짐·배율·여백에 집중됩니다. 1,170건 중 미판독 · 나머지 7개 손상 조건은 0건 · 오독 0건. 번짐·수축 (1px): 60건; 비정수 배율 (0.45x): 56건; 여백 침범: 40건; 부분 가림: 32건; 움직임 흐림 (3px): 1건">
+  <img src="docs/art/benchmark-misses.svg" width="640" alt="미판독 189건의 절반 이상은 배율·여백 침범입니다. 조건별 90건 시험 · 나머지 7개 조건은 0건 · 오독 0건. 비정수 배율 (0.45x): 56건; 여백 침범: 40건; 부분 가림: 32건; 번짐 (+1px): 30건; 수축 (-1px): 30건; 움직임 흐림 (3px): 1건">
 </picture>
 <!-- md-viz:end:benchmark-misses -->
 
 <details>
-<summary>버전별 합성 시험 수치 원표 보기 (0.1.0 기본 · 0.2.0 동일 · 0.2.0 확장)</summary>
+<summary>버전별 합성 시험 수치 원표 보기 (0.1.0 기본 · 0.2.0~0.6.0 동일/확장 수치 동일)</summary>
 
 | 합성 이미지 | 원본 일치 | 손상 후 일치 | 미판독 | 오독 |
 | --- | ---: | ---: | ---: | ---: |

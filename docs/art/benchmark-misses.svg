@@ -1,25 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="640" height="312" viewBox="0 0 640 312" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="349" viewBox="0 0 640 349" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
 <!-- md-viz bar light -->
-<title>미판독 189건은 번짐·배율·여백에 집중됩니다</title>
-<desc>미판독 189건은 번짐·배율·여백에 집중됩니다. 1,170건 중 미판독 · 나머지 7개 손상 조건은 0건 · 오독 0건. 번짐·수축 (1px): 60건; 비정수 배율 (0.45x): 56건; 여백 침범: 40건; 부분 가림: 32건; 움직임 흐림 (3px): 1건</desc>
-<rect x="0.75" y="0.75" width="638.5" height="310.5" rx="12" fill="#ffffff"/>
-<text x="20" y="39.52" font-size="24" fill="#1f2328" font-weight="600">미판독 189건은 번짐·배율·여백에 집중됩니다</text>
-<text x="20" y="64.64" font-size="18" fill="#59636e">1,170건 중 미판독 · 나머지 7개 손상 조건은 0건 · 오독 0건</text>
-<text x="200.54" y="104" font-size="20" fill="#1f2328" text-anchor="end">번짐·수축 (1px)</text>
+<title>미판독 189건의 절반 이상은 배율·여백 침범입니다</title>
+<desc>미판독 189건의 절반 이상은 배율·여백 침범입니다. 조건별 90건 시험 · 나머지 7개 조건은 0건 · 오독 0건. 비정수 배율 (0.45x): 56건; 여백 침범: 40건; 부분 가림: 32건; 번짐 (+1px): 30건; 수축 (-1px): 30건; 움직임 흐림 (3px): 1건</desc>
+<rect x="0.75" y="0.75" width="638.5" height="347.5" rx="12" fill="#ffffff"/>
+<text x="20" y="39.52" font-size="24" fill="#1f2328" font-weight="600">미판독 189건의 절반 이상은 배율·여백 침범입니다</text>
+<text x="20" y="64.64" font-size="18" fill="#59636e">조건별 90건 시험 · 나머지 7개 조건은 0건 · 오독 0건</text>
+<text x="200.54" y="104" font-size="20" fill="#1f2328" text-anchor="end">비정수 배율 (0.45x)</text>
 <path data-from="214.54" data-to="565.07" d="M214.54 87H561.07Q565.07 87 565.07 91V103Q565.07 107 561.07 107H214.54Z" fill="#0969da"/>
-<text x="573.07" y="104" font-size="20" fill="#1f2328" font-weight="600">60건</text>
-<text x="200.54" y="141" font-size="20" fill="#1f2328" text-anchor="end">비정수 배율 (0.45x)</text>
-<path data-from="214.54" data-to="541.7" d="M214.54 124H537.7Q541.7 124 541.7 128V140Q541.7 144 537.7 144H214.54Z" fill="#0969da"/>
-<text x="549.7" y="141" font-size="20" fill="#1f2328" font-weight="600">56건</text>
-<text x="200.54" y="178" font-size="20" fill="#1f2328" text-anchor="end">여백 침범</text>
-<path data-from="214.54" data-to="448.23" d="M214.54 161H444.23Q448.23 161 448.23 165V177Q448.23 181 444.23 181H214.54Z" fill="#8c959f"/>
-<text x="456.23" y="178" font-size="20" fill="#1f2328" font-weight="600">40건</text>
-<text x="200.54" y="215" font-size="20" fill="#1f2328" text-anchor="end">부분 가림</text>
-<path data-from="214.54" data-to="401.49" d="M214.54 198H397.49Q401.49 198 401.49 202V214Q401.49 218 397.49 218H214.54Z" fill="#8c959f"/>
-<text x="409.49" y="215" font-size="20" fill="#1f2328" font-weight="600">32건</text>
-<text x="200.54" y="252" font-size="20" fill="#1f2328" text-anchor="end">움직임 흐림 (3px)</text>
-<path data-from="214.54" data-to="220.39" d="M214.54 235H217.47Q220.39 235 220.39 237.92V252.08Q220.39 255 217.47 255H214.54Z" fill="#8c959f"/>
-<text x="228.39" y="252" font-size="20" fill="#1f2328" font-weight="600">1건</text>
-<line x1="214.54" y1="83" x2="214.54" y2="263" stroke="#8c959f" stroke-width="1.5"/>
-<text x="20" y="291.64" font-size="18" fill="#59636e">동일 시험 1,170건(90×13) 기준 · 비정수 배율·여백 침범 방지 필수</text>
+<text x="573.07" y="104" font-size="20" fill="#1f2328" font-weight="600">56건</text>
+<text x="200.54" y="141" font-size="20" fill="#1f2328" text-anchor="end">여백 침범</text>
+<path data-from="214.54" data-to="464.92" d="M214.54 124H460.92Q464.92 124 464.92 128V140Q464.92 144 460.92 144H214.54Z" fill="#0969da"/>
+<text x="472.92" y="141" font-size="20" fill="#1f2328" font-weight="600">40건</text>
+<text x="200.54" y="178" font-size="20" fill="#1f2328" text-anchor="end">부분 가림</text>
+<path data-from="214.54" data-to="414.85" d="M214.54 161H410.85Q414.85 161 414.85 165V177Q414.85 181 410.85 181H214.54Z" fill="#8c959f"/>
+<text x="422.85" y="178" font-size="20" fill="#1f2328" font-weight="600">32건</text>
+<text x="200.54" y="215" font-size="20" fill="#1f2328" text-anchor="end">번짐 (+1px)</text>
+<path data-from="214.54" data-to="402.33" d="M214.54 198H398.33Q402.33 198 402.33 202V214Q402.33 218 398.33 218H214.54Z" fill="#8c959f"/>
+<text x="410.33" y="215" font-size="20" fill="#1f2328" font-weight="600">30건</text>
+<text x="200.54" y="252" font-size="20" fill="#1f2328" text-anchor="end">수축 (-1px)</text>
+<path data-from="214.54" data-to="402.33" d="M214.54 235H398.33Q402.33 235 402.33 239V251Q402.33 255 398.33 255H214.54Z" fill="#8c959f"/>
+<text x="410.33" y="252" font-size="20" fill="#1f2328" font-weight="600">30건</text>
+<text x="200.54" y="289" font-size="20" fill="#1f2328" text-anchor="end">움직임 흐림 (3px)</text>
+<path data-from="214.54" data-to="220.8" d="M214.54 272H217.67Q220.8 272 220.8 275.13V288.87Q220.8 292 217.67 292H214.54Z" fill="#8c959f"/>
+<text x="228.8" y="289" font-size="20" fill="#1f2328" font-weight="600">1건</text>
+<line x1="214.54" y1="83" x2="214.54" y2="300" stroke="#8c959f" stroke-width="1.5"/>
+<text x="20" y="328.64" font-size="18" fill="#59636e">동일 시험 13종 손상(원본 90×13=1,170건) 기준 · 6종 미판독, 7종 0건</text>
 </svg>
