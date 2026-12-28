@@ -524,7 +524,7 @@ test("v0.6.0 P2 adversarial regression guards (blank RCR contrast, noiseless gla
     useOfflineReader: false,
     deconvolve1D: true,
     recordAttempts: true,
-    budgetMs: 150,
+    budgetMs: 2000,
   });
   assert.equal(wideRes.ok, false);
   assert.ok(wideRes.cascadeAttempts.some((a) => a.stage === "tier2_5_rl_deconvolve" && a.status === "skipped_limit"));

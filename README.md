@@ -40,19 +40,19 @@ node scripts/barcode-bqa.mjs approve --payload LOT-007 --dots 3 --stress --max-n
 | 정수 도트 비교 · 사전 검증 · 6단계 승인 | `plan`, `validate`, `approve`, `degrade`, `profiles` ([명령줄](#명령줄)) |
 | 프린터 명령 생성 (TPCL · ZPL II) | `tpcl`, `zpl` ([명령줄](#명령줄)) |
 | GS1 · Digital Link · EPC URN · EPCIS | `gs1`, `dl-parse`, `epc` ([명령줄](#명령줄)) |
-| 다축 진단 · 주기 결함 · 아트워크 · 한계점 | `diagnose`, `periodic`, `artwork`, `breakdown` ([명령줄](#명령줄)) |
+| 다축 진단 · 주기 결함 · 예측 교정 · 아트워크 · 한계점 | `diagnose`, `periodic`, `calibrate`, `artwork`, `breakdown` ([명령줄](#명령줄)) |
 | 첫 판독률 신뢰하한 · MES 21개 통제 감사 | `lcl`, `check` ([명령줄](#명령줄)) |
 | 로컬 REST 서버 · 설정 출처 · 스키마 · 패치 · 신선도 | `serve`, `explain`, `schema`, `patch`, `status` ([명령줄](#명령줄)) |
 | 오프라인 워크벤치 · 전체 회귀 검증 | `demo` ([오프라인으로 사용하기](#오프라인으로-사용하기)), `npm run verify` ([반복 가능한 시험](#반복-가능한-시험)) |
 
 ## 구조와 추적 흐름
 
-오프라인 워크벤치, 22개 CLI 명령, 로컬 REST API가 런타임 의존성 0인 `lib/core`·`lib/audit` 엔진과 오프라인 내장 ZXing-C++ WASM 판독기를 공유합니다.
+오프라인 워크벤치, 23개 CLI 명령, 로컬 REST API가 런타임 의존성 0인 `lib/core`·`lib/audit` 엔진과 오프라인 내장 ZXing-C++ WASM 판독기를 공유합니다.
 
 <!-- md-viz:start:architecture-layers -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/art/architecture-layers-dark.svg">
-  <img src="docs/art/architecture-layers.svg" width="640" alt="브라우저·CLI·REST가 핵심 엔진을 공유합니다. 워크벤치, CLI (22명령), REST API → lib/core · lib/audit (런타임 의존성 0): 인쇄 승인, 비전 · 진단, 입력 · 감사 → 내장 ZXing, 프린터 · MES (호스트)">
+  <img src="docs/art/architecture-layers.svg" width="640" alt="브라우저·CLI·REST가 핵심 엔진을 공유합니다. 워크벤치, CLI (23명령), REST API → lib/core · lib/audit (런타임 의존성 0): 인쇄 승인, 비전 · 진단, 입력 · 감사 → 내장 ZXing, 프린터 · MES (호스트)">
 </picture>
 <!-- md-viz:end:architecture-layers -->
 
@@ -84,7 +84,7 @@ node scripts/barcode-bqa.mjs check --project examples/mes-sample-good --fail-on-
 ```
 
 <details>
-<summary>전체 CLI 명령 예시 19개 보기 (QR/GS1 · TPCL/ZPL · EPC · 주기 결함 · 스키마/패치)</summary>
+<summary>전체 CLI 명령 예시 20개 보기 (QR/GS1 · TPCL/ZPL · EPC · 주기 결함 · 예측 교정 · 스키마/패치)</summary>
 
 ```sh
 node scripts/barcode-bqa.mjs plan --symbology CODE128 --payload LOT-007 --label 70x30
@@ -98,7 +98,8 @@ node scripts/barcode-bqa.mjs dl-parse --payload "https://example.com/01/09506000
 node scripts/barcode-bqa.mjs epc --to-urn "https://id.gs1.org/01/09506000134352/21/SN00042"
 node scripts/barcode-bqa.mjs epc --epcis-event --payload "https://id.gs1.org/01/09506000134352/21/SN00042"
 node scripts/barcode-bqa.mjs diagnose --payload LOT-007 --dots 3 --orientation picket_fence
-node scripts/barcode-bqa.mjs periodic --in telemetry.json --mode all --json
+node scripts/barcode-bqa.mjs periodic --in telemetry.json --mode bls --ramp-edge --json
+node scripts/barcode-bqa.mjs calibrate --in calibration.json --predicted-grade 3.1 --alpha 0.1 --json
 node scripts/barcode-bqa.mjs artwork --payload LOT-007 --dots 3 --iso2024 --robust-reflectance --qualify
 node scripts/barcode-bqa.mjs breakdown --payload DM-01 --symbology DATAMATRIX --axis rotationDeg,noiseSigma --frames 4
 node scripts/barcode-bqa.mjs status --json
@@ -130,7 +131,7 @@ npm run verify
 <!-- md-viz:start:benchmark-accuracy -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/art/benchmark-accuracy-dark.svg">
-  <img src="docs/art/benchmark-accuracy.svg" width="640" alt="내장 판독기와 3·4도트가 일치율을 높입니다. 합성 손상 시험 일치율 · 높을수록 좋음 · 오독 0건. 0.1.0 기본 (동일): 27.9% (326/1,170); 0.6.0 2도트 (동일): 68.7% (268/390); 0.6.0 3도트 (동일): 89.7% (350/390); 0.6.0 4도트 (동일): 93.1% (363/390); 0.6.0 확장 8형식: 87.4% (1,091/1,248)">
+  <img src="docs/art/benchmark-accuracy.svg" width="640" alt="내장 판독기와 3·4도트가 일치율을 높입니다. 합성 손상 시험 일치율 · 높을수록 좋음 · 오독 0건. 0.1.0 기본 (동일): 27.9% (326/1,170); 0.7.0 2도트 (동일): 68.7% (268/390); 0.7.0 3도트 (동일): 89.7% (350/390); 0.7.0 4도트 (동일): 93.1% (363/390); 0.7.0 확장 8형식: 87.4% (1,091/1,248)">
 </picture>
 <!-- md-viz:end:benchmark-accuracy -->
 
@@ -142,7 +143,7 @@ npm run verify
 <!-- md-viz:end:benchmark-misses -->
 
 <details>
-<summary>버전별 합성 시험 수치 원표 보기 (0.1.0 기본 · 0.2.0~0.6.0 동일/확장 수치 동일)</summary>
+<summary>버전별 합성 시험 수치 원표 보기 (0.1.0 기본 · 0.2.0~0.7.0 동일/확장 수치 동일)</summary>
 
 | 합성 이미지 | 원본 일치 | 손상 후 일치 | 미판독 | 오독 |
 | --- | ---: | ---: | ---: | ---: |
@@ -161,15 +162,22 @@ npm run verify
 
 ## 버전별 변경 내역
 
+### 0.7.0에서 달라진 점
+
+- 기존 21개 정적 통제(`B01`–`B21`), 13종 손상 시험, 8계층 실패 텔레메트리, G0 21건 호환성 게이트, 기본 6패널 `diagnose`, 승인·인쇄·저장·판독 동작과 런타임 의존성 0은 그대로 유지하면서 펄스/노치 주기 탐지·광학 복원·공간 귀속·다중 장비 드리프트·예측기 신뢰도 및 컨포멀 구간 교정을 추가했습니다(모두 opt-in 또는 신규 진입점, 순수 JS 클린룸 구현).
+- **BLS · Sparse BLS · L1 주기 노치 탐지, 공간 결함 귀속 & 앙상블 장비 드리프트** (`lib/core/periodic-bls.mjs`, `barcode-bqa periodic --mode bls|sbls|l1|drift|cooccur`): 사인파 GLS가 놓치기 쉬운 좁은 주기적 결함(플래튼 노치·이물질 1회전 함몰)을 탐지하는 Binned BLS·TLS 사다리꼴 램프 경계(`detectPeriodicDipBls`, `arXiv:astro-ph/0206099`·`arXiv:1901.02015`)와 비균등 희소 타임스탬프용 Sparse BLS(`arXiv:2103.06193`, 사전 연산 예산 상한 초과 시 묵시적 간소화 없이 거부), 극단적 돌발 이상치에 강한 L1 IRLS 주기 분석(`detectPeriodic1Norm`, `arXiv:2405.12324`), 열전사 도트 결함·외부 오염·전역 대비 저하를 픽셀/컬럼 단위로 분리하는 `vetSpatialDefectAttribution()`(`arXiv:2509.10619`), 그리고 결측 구간을 임의 보간하지 않고 단일 장비 노후(`single_device_drift`)와 공통 용지/리본 변화(`corroborated_common_shift`)를 구분하는 `auditEnsembleDeviceDrift()`(`arXiv:2502.15074`·`arXiv:2505.06368`)를 추가했습니다.
+- **L.A.Cosmic 정반사 마스크 → RS 소거 복호, 2D 조명 평탄화, 4점 사영 호모그래피, 2D DFT 서브픽셀 정합 & 경계 보정 BID/MISE** (`lib/core/vision-restore.mjs`, `lib/core/vision.mjs`): 정상 0/255 이진 바코드에서 오탐 0건을 보장하며 정반사·먼지 이상치를 마스킹하고(`detectGlareMaskLaplacian`, `arXiv:astro-ph/0108003`) 2D 모듈 격자의 Reed–Solomon 소거 위치로 연결하는 `mapGlareMaskToCodewordErasures()`, 2D 시그마 클리핑 상한 포락선 메쉬로 비균일 공장 조명·비네팅을 평탄화하는 `flattenIllumination2D`(`astropy/photutils` 개념·`arXiv:2312.12518`), 비볼록/공선 사각형을 거부하고 기울어진 2D 코드를 복원하는 4점 호모그래피 `rectifyPerspective2D`(`dlbeer/quirc`·`WanzenBug/rqrr` 개념), 2D FFT + 행렬 DFT 서브픽셀 정합 `estimateShift2DPhaseCorrelation`(`DOI:10.1364/OL.33.000156`), 그리고 가장자리 감도 보정과 MISE 자동 중단 규칙을 적용한 `deconvolve1DBid()`·`deconvolve1DScanline({ autoStopMise: true })`(`arXiv:2312.11784`·`arXiv:2505.10283`)를 추가했습니다. `runVisionCascade`와 `POST /bqa/v1/decode`의 opt-in `evidenceBlocks: true`는 원판독(`directDecode`)·복원 판독(`restoredDecode`)·닫힌 집합 일치(`closedSetMatches`)를 혼합하지 않고 분리 반환합니다.
+- **층화 예측기 신뢰도 · 검증 근거 사다리 · `with`/`without` 동시발생 · 컨포멀 등급 교정** (`lib/core/calibration-basis.mjs`, `barcode-bqa calibrate`, `diagnose` opt-in 패널 10–13): `(예측 등급, 실측 ISO 등급)` 이력으로 층별 예측기 신뢰도(`reliable|partial|unreliable|unmeasured`)와 비대칭 전이성(`high_transferable_warning` vs `stratum_specific`)을 판정하는 `assessPredictorReliability()`, 5단계 `VERIFICATION_BASIS_LADDER`로 실측과 예측 건수를 분리하고 약한 근거 승격(`weakBasisPromotion`)을 차단하는 `classifyVerificationBasis()`, `with`/`without` 대비 리프트와 순열 귀무검정을 수행하는 `analyzeFailureCooccurrence()`, 그리고 유한표본 Split·Weighted(`arXiv:2609.11401`)·측정오차 보정(`arXiv:2412.10544`) 컨포멀 등급 구간을 계산하는 `calibrateConformalGradeInterval()`(`predicted: true, isIsoGrade: false, isCertification: false`)을 추가했습니다.
+
+<details>
+<summary>이전 버전 변경 내역 보기 (0.6.0 · 0.5.0 · 0.4.0 · 0.3.0 · 0.2.1 · 0.2.0)</summary>
+
 ### 0.6.0에서 달라진 점
 
 - 기존 21개 정적 통제(`B01`–`B21`), 13종 손상 시험, 8계층 실패 텔레메트리, G0 21건 호환성 게이트, 기본 6패널 `diagnose`, 승인·인쇄·저장·판독 동작과 런타임 의존성 0은 그대로 유지하면서 주기성 결함 탐지·선형 버스트·플리트 메타분석·멀티프레임 비전 복원을 추가했습니다(모두 opt-in 또는 신규 진입점, 순수 JS 클린룸 구현).
 - **주기적 하드웨어 결함 탐지 & O(N) 버스트 분할** (`lib/core/telemetry.mjs`, `barcode-bqa periodic`): 불규칙 타임스탬프 스캔 로그에서 플래튼 롤러 편마모·리본 떨림 같은 주기 결함을 탐지하는 부동평균 GLS 및 다중 장비 기준선 오프셋 동시 제거 Multi-Instrument GLS(`detectPeriodicDefect`, `arXiv:0901.2573`·`arXiv:1703.09824`·`arXiv:2608.20436`), 샘플링 주기 앨리어싱 경고(`windowPower`·`aliasingWarning`), 희귀 불량용 보수적 해석 Poisson 선형 FAP 상한(`arXiv:2611.05510`), 그리고 최대 20만 건을 선형 시간 O(N)으로 분할하는 PDRS 방식 버스트 탐지(`detectBurstSegmentsLinear`, `arXiv:2605.02843`)를 추가했습니다.
 - **플리트 이질성 메타분석 & 독립 런 재발 게이트** (`lib/core/contracts.mjs`, `lib/core/diagnose.mjs`): 프린터·스캐너·라인 간 불량률 차이를 DerSimonian–Laird 역분산 고정/랜덤효과 모형으로 검정해 Cochran Q·정확 카이제곱 p값·τ²·Higgins–Thompson I²(`fleetHeterogeneityHigh`, I² > 50%)를 산출하는 `assessFleetHeterogeneity()`와, 단일 로트/리본 내 연쇄 불량(`adjacent_single_run` → `no_claim`)과 3개 이상 독립 런 교차 재발(`distant_cross_run` → `systemic_claimable`)을 구분하는 `classifyRecurrenceIndependence()`를 추가하고 `overlayLabelDiagnostics()` 및 `POST /bqa/v1/diagnose`의 선택 패널로 연결했습니다.
 - **카메라 버스트 Lucky Stacking · 1D Richardson–Lucy · RCR 반사율 · Modified Radon 각도 추정** (`lib/core/vision.mjs`, `lib/core/artwork.mjs`): DONUTS 1D X/Y 투영 서브픽셀 정합(`estimateShift1DProjection`, `arXiv:1304.2405`·`arXiv:1804.00174`)과 선명도 선별·중앙값 합성 기반 멀티프레임 스태킹(`luckyStackFrames`, `arXiv:2012.05480`), 모션/초점 블러 1D 스캔라인 복원용 정규화 Richardson–Lucy 디컨볼루션(`deconvolve1DScanline`, `arXiv:1905.07096`·`arXiv:2411.00991`, `runVisionCascade` opt-in `deconvolve1D: true` — Blur Gate 및 다중 행 합의 적용), 정반사·먼지 이상치를 제거하는 반복 Robust Chauvenet Rejection(`robustChauvenetFilter`, `robustReflectanceBounds`, `artwork --robust-reflectance`, `arXiv:2301.07838`), 그리고 강한 반사광 하에서도 ±14° 범위를 넘는 급경사 각도를 서브도(sub-degree)로 복원하는 Modified Radon 각도 추정(`estimateOrientationRadon`, `arXiv:2602.17816`, `runVisionCascade` opt-in `radonOrientation: true`)을 추가했습니다.
-
-<details>
-<summary>이전 버전 변경 내역 보기 (0.5.0 · 0.4.0 · 0.3.0 · 0.2.1 · 0.2.0)</summary>
 
 ### 0.5.0에서 달라진 점
 
@@ -280,7 +288,7 @@ bqa/
 │   ├── barcode-bqa/
 │   ├── mes-barcode-audit/
 │   └── mes-camera-scan/
-├── test/         ← 침묵 건너뛰기 방지 매니페스트와 32개 테스트 파일
+├── test/         ← 침묵 건너뛰기 방지 매니페스트와 34개 테스트 파일
 │   ├── compat/
 │   ├── fixtures/
 │   └── manifest.json

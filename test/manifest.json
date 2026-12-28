@@ -32,6 +32,8 @@
     "v050-sequential-stats-and-contracts.test.mjs",
     "v060-periodic-and-heterogeneity.test.mjs",
     "v060-vision-lucky-rl-rcr-radon.test.mjs",
+    "v070-bls-spatial-drift-calibration.test.mjs",
+    "v070-vision-glare-illumination-homography.test.mjs",
     "verifier-parameters-strict.test.mjs",
     "vision-cascade.test.mjs"
   ],

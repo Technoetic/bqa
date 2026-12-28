@@ -84,6 +84,7 @@ export function parseTapForSkips(tapText) {
   let skipped = 0;
   let todo = 0;
   const skippedLines = [];
+  const failedLines = [];
 
   for (const line of lines) {
     // Match top-level and subtest TAP test-point lines: `ok 1 - name` / `not ok 2 - name`
@@ -101,6 +102,7 @@ export function parseTapForSkips(tapText) {
       passed++;
     } else {
       failed++;
+      failedLines.push(line.trim());
     }
   }
 
@@ -133,6 +135,7 @@ export function parseTapForSkips(tapText) {
     todo: effectiveTodo,
     coverageLost: effectiveSkipped > 0 || effectiveTodo > 0 || effectiveTests === 0,
     skippedLines,
+    failedLines,
   };
 }
 
@@ -188,6 +191,7 @@ function main() {
       todo: res.tap?.todo ?? 0,
       coverageLost: res.tap?.coverageLost ?? false,
       ...(res.tap?.skippedLines?.length ? { skippedLines: res.tap.skippedLines } : {}),
+      ...(res.tap?.failedLines?.length ? { failedLines: res.tap.failedLines } : {}),
       ...(res.check?.errors?.length ? { manifestErrors: res.check.errors } : {}),
     }, null, 2));
     if (!res.ok) {

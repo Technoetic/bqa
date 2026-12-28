@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="419" viewBox="0 0 640 419" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif">
 <!-- md-viz layers light -->
 <title>브라우저·CLI·REST가 핵심 엔진을 공유합니다</title>
-<desc>브라우저·CLI·REST가 핵심 엔진을 공유합니다. 워크벤치: HTML 단일 파일; CLI (22명령): barcode-bqa.mjs; REST API: 127.0.0.1:4318; 인쇄 승인: 8형식·정수도트, → 내장 ZXing, → 프린터 · MES (호스트); 비전 · 진단: T-dist·15선·6축, → 내장 ZXing; 입력 · 감사: IME·0x1D·21통제, → 프린터 · MES (호스트); 내장 ZXing: 오프라인 WASM; 프린터 · MES (호스트): TPCL/ZPL 전송 · 교정 ISO 검증기</desc>
+<desc>브라우저·CLI·REST가 핵심 엔진을 공유합니다. 워크벤치: HTML 단일 파일; CLI (23명령): barcode-bqa.mjs; REST API: 127.0.0.1:4318; 인쇄 승인: 8형식·정수도트, → 내장 ZXing, → 프린터 · MES (호스트); 비전 · 진단: T-dist·15선·6축, → 내장 ZXing; 입력 · 감사: IME·0x1D·21통제, → 프린터 · MES (호스트); 내장 ZXing: 오프라인 WASM; 프린터 · MES (호스트): TPCL/ZPL 전송 · 교정 ISO 검증기</desc>
 <rect x="0.75" y="0.75" width="638.5" height="417.5" rx="12" fill="#ffffff"/>
 <rect x="20" y="16" width="190.67" height="72" fill="#f6f8fa" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
 <text x="115.33" y="45.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">워크벤치</text>
 <text x="115.33" y="69.64" font-size="18" fill="#59636e" text-anchor="middle">HTML 단일 파일</text>
 <rect x="224.67" y="16" width="190.67" height="72" fill="#f6f8fa" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
-<text x="320" y="45.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">CLI (22명령)</text>
+<text x="320" y="45.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">CLI (23명령)</text>
 <text x="320" y="69.64" font-size="18" fill="#59636e" text-anchor="middle">barcode-bqa.mjs</text>
 <rect x="429.33" y="16" width="190.67" height="72" fill="#f6f8fa" rx="10" stroke="#d1d9e0" stroke-width="1.5"/>
 <text x="524.67" y="45.6" font-size="20" fill="#1f2328" text-anchor="middle" font-weight="600">REST API</text>

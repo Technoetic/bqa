@@ -13,7 +13,8 @@
  *   dl-parse  Parse a GS1 Digital Link URI (path or compressed query form) offline
  *   epc       Translate GS1 Digital Link / element string <-> EPC URN & emit EPCIS 2.0.1 ObjectEvent
  *   diagnose  Multi-axis diagnostic overlay (geometry, stress, artwork, thermal, telemetry, elimination)
- *   periodic  Analyze periodic hardware defects (GLS/MGLS), O(N) bursts, fleet I^2, & run recurrence
+ *   periodic  Analyze periodic hardware defects (GLS/MGLS/BLS/SBLS/L1), O(N) bursts, fleet I^2, drift & co-occurrence
+ *   calibrate Evaluate predictor reliability, verification evidence-basis ladder & conformal grade intervals
  *   artwork   Analyze artwork 660nm contrast / geometry / predicted grade (opt-in, not certification)
  *   breakdown Run the opt-in 90% read-rate breakdown-threshold axes (DataMatrix stress)
  *   status    Offline reader/standard/profile freshness gate and generation ladder
@@ -57,9 +58,16 @@ import {
   clopperPearsonLowerBound,
   anytimeValidLowerBound,
   detectPeriodicDefect,
+  detectPeriodicDipBls,
+  detectPeriodic1Norm,
+  auditEnsembleDeviceDrift,
   detectBurstSegmentsLinear,
   assessFleetHeterogeneity,
   classifyRecurrenceIndependence,
+  assessPredictorReliability,
+  classifyVerificationBasis,
+  analyzeFailureCooccurrence,
+  calibrateConformalGradeInterval,
   BqaError,
   parseStrictJson,
   formatErrorPayload,
@@ -196,8 +204,9 @@ Commands:
              | --epcis-event --payload <dl-or-gs1> [--biz-step commissioning] [--disposition active] [--urn-only]
   diagnose   --payload <str> [--symbology ...] [--printer ...] [--label ...] [--sst ...] [--dots <int>]
              [--orientation picket_fence|ladder] [--no-stress] [--no-artwork] [--observation <json>] [--history <json>] [--json]
-  periodic   --in <json-file> [--mode all|gls|burst|fleet|recurrence] [--alpha 0.05] [--poisson]
-             [--min-period <num>] [--max-period <num>] [--json]
+  periodic   --in <json-file> [--mode all|gls|bls|sbls|l1|burst|fleet|recurrence|drift|cooccur] [--alpha 0.05]
+             [--poisson] [--dip-direction auto|high|low|up|down] [--ramp-edge] [--min-period <num>] [--max-period <num>] [--json]
+  calibrate  --in <json-file> [--alpha 0.1] [--predicted-grade <0..4>] [--claimed-status <status>] [--json]
   artwork    --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--iso2024] [--robust-reflectance] [--qualify] [--json]
   breakdown  --payload <str> [--symbology DATAMATRIX] [--dots <int>] [--frames 12] [--seed 42]
              [--axis name1,name2] [--target 0.9] [--json]
@@ -470,11 +479,12 @@ async function main() {
       throw new BqaError("input.invalid_option", "--in <json-file> is required for periodic.", { where: "/in" });
     }
     if (flags.mode !== undefined && typeof flags.mode !== "string") {
-      throw new BqaError("input.invalid_option", "--mode requires a value (all|gls|burst|fleet|recurrence).", { where: "/mode" });
+      throw new BqaError("input.invalid_option", "--mode requires a value (all|gls|bls|sbls|l1|burst|fleet|recurrence|drift|cooccur).", { where: "/mode" });
     }
     const mode = flags.mode ?? "all";
-    if (!["all", "gls", "burst", "fleet", "recurrence"].includes(mode)) {
-      throw new BqaError("input.invalid_option", `Invalid --mode '${mode}' (expected all|gls|burst|fleet|recurrence).`, { where: "/mode" });
+    const allowedModes = ["all", "gls", "bls", "sbls", "l1", "burst", "fleet", "recurrence", "drift", "cooccur"];
+    if (!allowedModes.includes(mode)) {
+      throw new BqaError("input.invalid_option", `Invalid --mode '${mode}' (expected ${allowedModes.join("|")}).`, { where: "/mode" });
     }
     const optNum = (key, fallback) => {
       if (flags[key] === undefined) return fallback;
@@ -486,13 +496,17 @@ async function main() {
     const alpha = optNum("alpha", 0.05);
     const minPeriod = optNum("min-period", null);
     const maxPeriod = optNum("max-period", null);
+    const dipDirection = typeof flags["dip-direction"] === "string" ? flags["dip-direction"] : "auto";
+    const rampEdge = Boolean(flags["ramp-edge"]);
     const doc = parseStrictJson(fs.readFileSync(path.resolve(inFile), "utf8"), { requireObject: false });
     const samples = Array.isArray(doc) ? doc : (Array.isArray(doc?.samples) ? doc.samples : null);
     const strata = !Array.isArray(doc) && Array.isArray(doc?.strata) ? doc.strata : null;
     const events = !Array.isArray(doc) && Array.isArray(doc?.events) ? doc.events : null;
+    const driftSamples = !Array.isArray(doc) && Array.isArray(doc?.ensembleSamples) ? doc.ensembleSamples : samples;
+    const cooccurSpec = !Array.isArray(doc) && doc?.cooccurrenceSpec && typeof doc.cooccurrenceSpec === "object" ? doc.cooccurrenceSpec : null;
 
-    if (mode === "all" && !samples && !strata && !events) {
-      throw new BqaError("periodic.invalid_input", "mode=all requires an array or an object containing at least one of samples, strata, or events.", { where: "/" });
+    if (mode === "all" && !samples && !strata && !events && !driftSamples && !cooccurSpec) {
+      throw new BqaError("periodic.invalid_input", "mode=all requires an array or an object containing at least one of samples, strata, events, ensembleSamples, or cooccurrenceSpec.", { where: "/" });
     }
 
     const t0 = performance.now();
@@ -506,6 +520,21 @@ async function main() {
       });
     } else if (mode === "gls") {
       throw new BqaError("periodic.invalid_input", "mode=gls requires an array or { samples: [...] }.", { where: "/samples" });
+    }
+    if (mode === "bls" || mode === "sbls") {
+      if (!samples) throw new BqaError("periodic.invalid_input", `mode=${mode} requires an array or { samples: [...] }.`, { where: "/samples" });
+      out.periodicDip = detectPeriodicDipBls(samples, {
+        method: mode,
+        alpha,
+        minPeriod,
+        maxPeriod,
+        dipDirection,
+        rampEdge,
+      });
+    }
+    if (mode === "l1") {
+      if (!samples) throw new BqaError("periodic.invalid_input", "mode=l1 requires an array or { samples: [...] }.", { where: "/samples" });
+      out.periodicL1 = detectPeriodic1Norm(samples, { alpha, minPeriod, maxPeriod });
     }
     if ((mode === "all" || mode === "burst") && samples) {
       out.bursts = detectBurstSegmentsLinear(samples, {
@@ -525,12 +554,85 @@ async function main() {
     } else if (mode === "recurrence") {
       throw new BqaError("periodic.invalid_input", "mode=recurrence requires { events: [...] }.", { where: "/events" });
     }
+    if ((mode === "all" && !Array.isArray(doc) && Array.isArray(doc?.ensembleSamples)) || mode === "drift") {
+      if (!driftSamples) throw new BqaError("periodic.invalid_input", "mode=drift requires { ensembleSamples: [...] } or { samples: [...] }.", { where: "/ensembleSamples" });
+      out.ensembleDrift = auditEnsembleDeviceDrift(driftSamples);
+    }
+    if ((mode === "all" && cooccurSpec) || mode === "cooccur") {
+      const spec = cooccurSpec ?? (!Array.isArray(doc) ? doc : null);
+      if (!spec || !Array.isArray(spec.events)) {
+        throw new BqaError("periodic.invalid_input", "mode=cooccur requires { events: [...], withCondition: {...} }.", { where: "/events" });
+      }
+      out.cooccurrence = analyzeFailureCooccurrence(spec.events, {
+        withCondition: spec.withCondition,
+        withoutCondition: spec.withoutCondition ?? null,
+        alpha,
+      });
+    }
     const elapsed = performance.now() - t0;
     out.provenance = buildProvenanceEnvelope({
       dataset: "bqa.cli.periodic",
       source: "computed",
       cached: false,
       inputs: [mode],
+      computedMs: elapsed,
+      servedMs: elapsed,
+      version: BQA_ENGINE_VERSION,
+    });
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === "calibrate") {
+    const inFile = typeof flags.in === "string" ? flags.in : pos[0];
+    if (!inFile) {
+      throw new BqaError("input.invalid_option", "--in <json-file> is required for calibrate.", { where: "/in" });
+    }
+    let alpha = 0.1;
+    if (flags.alpha !== undefined) {
+      if (typeof flags.alpha !== "string" || !flags.alpha.trim() || !Number.isFinite(Number(flags.alpha))) {
+        throw new BqaError("input.invalid_option", "Invalid --alpha (expected 0 < alpha < 1).", { where: "/alpha" });
+      }
+      alpha = Number(flags.alpha);
+    }
+    if (!Number.isFinite(alpha) || !(alpha > 0 && alpha < 1)) {
+      throw new BqaError("input.invalid_option", "Invalid --alpha (expected 0 < alpha < 1).", { where: "/alpha" });
+    }
+    const doc = parseStrictJson(fs.readFileSync(path.resolve(inFile), "utf8"), { requireObject: true });
+    const t0 = performance.now();
+    const out = { version: BQA_ENGINE_VERSION, predicted: true, isIsoGrade: false, isCertification: false };
+    const pairs = Array.isArray(doc.calibrationPairs) ? doc.calibrationPairs : (Array.isArray(doc.pairs) ? doc.pairs : null);
+    if (pairs) {
+      out.reliability = assessPredictorReliability(doc.stratum ?? {}, pairs);
+      let predGrade = doc.predictedGrade;
+      if (flags["predicted-grade"] !== undefined) {
+        if (typeof flags["predicted-grade"] !== "string" || !flags["predicted-grade"].trim() || !Number.isFinite(Number(flags["predicted-grade"]))) {
+          throw new BqaError("input.invalid_option", "Invalid --predicted-grade (expected number in 0..4).", { where: "/predictedGrade" });
+        }
+        predGrade = Number(flags["predicted-grade"]);
+      }
+      if (predGrade != null) {
+        out.conformalInterval = calibrateConformalGradeInterval(predGrade, pairs, {
+          alpha,
+          testWeight: doc.testWeight ?? 1.0,
+          testMeasurementError: doc.testMeasurementError ?? 0,
+        });
+      }
+    }
+    const evRecords = Array.isArray(doc.evidenceRecords) ? doc.evidenceRecords : (Array.isArray(doc.evidence) ? doc.evidence : null);
+    if (evRecords) {
+      const claimedStatus = typeof flags["claimed-status"] === "string" ? flags["claimed-status"] : (doc.claimedStatus ?? null);
+      out.verificationBasis = classifyVerificationBasis(evRecords, { claimedStatus });
+    }
+    if (!pairs && !evRecords) {
+      throw new BqaError("input.invalid_option", "calibrate JSON requires calibrationPairs (or pairs) and/or evidenceRecords (or evidence).", { where: "/" });
+    }
+    const elapsed = performance.now() - t0;
+    out.provenance = buildProvenanceEnvelope({
+      dataset: "bqa.cli.calibrate",
+      source: "computed",
+      cached: false,
+      inputs: [pairs ? "pairs" : null, evRecords ? "evidence" : null].filter(Boolean),
       computedMs: elapsed,
       servedMs: elapsed,
       version: BQA_ENGINE_VERSION,
