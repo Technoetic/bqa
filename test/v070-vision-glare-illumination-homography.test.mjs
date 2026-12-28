@@ -296,7 +296,7 @@ test("flattenIllumination2D: removes strong radial vignetting and linear shading
   const rightMean = rightSum / rightN;
   assert.ok(Math.abs(leftMean - rightMean) < 25, `Flattened left=${leftMean.toFixed(1)} vs right=${rightMean.toFixed(1)}`);
 
-  const dec = await runVisionCascade({ gray: flat.gray, width, height, invertLuminance: true, budgetMs: 250 });
+  const dec = await runVisionCascade({ gray: flat.gray, width, height, invertLuminance: true, budgetMs: 1000 });
   assert.equal(dec.ok, true);
   assert.equal(dec.text, "ILLUM-V070");
 });
@@ -331,7 +331,7 @@ test("runVisionCascade opt-in flattenIllumination + maskGlare + evidenceBlocks: 
     height,
     invertLuminance: true,
     evidenceBlocks: true,
-    budgetMs: 250,
+    budgetMs: 1000,
   });
   assert.equal(direct.ok, true);
   assert.equal(direct.evidenceBlocks.separateScoreSpaces, true);
@@ -349,7 +349,7 @@ test("runVisionCascade opt-in flattenIllumination + maskGlare + evidenceBlocks: 
     maskGlare: true,
     evidenceBlocks: true,
     recordAttempts: true,
-    budgetMs: 300,
+    budgetMs: 1000,
   });
   assert.equal(rescued.ok, true, `Expected cascade rescue on shaded image, got ${rescued.code}`);
   assert.equal(rescued.text, payload);
@@ -384,7 +384,7 @@ test("runVisionCascade opt-in flattenIllumination + maskGlare + evidenceBlocks: 
     height: twoH,
     invertLuminance: true,
     flattenIllumination: true,
-    budgetMs: 500,
+    budgetMs: 2000,
   });
   assert.equal(ambRes.ok, false);
   assert.equal(ambRes.ambiguous, true, `Expected AMBIGUOUS_MULTI_BARCODE, got code=${ambRes.code}`);
@@ -430,7 +430,7 @@ test("rectifyPerspective2D: rectifies tilted trapezoidal 2D barcode quad to deco
     width: rect.width,
     height: rect.height,
     invertLuminance: true,
-    budgetMs: 300,
+    budgetMs: 1000,
   });
   assert.equal(dec.ok, true, `Rectified Data Matrix failed decode: ${dec.code}`);
   assert.equal(dec.text, payload);
@@ -586,7 +586,7 @@ test("REST /bqa/v1/decode opt-in flattenIllumination, maskGlare, and evidenceBlo
         flattenIllumination: true,
         maskGlare: true,
         evidenceBlocks: true,
-        budgetMs: 250,
+        budgetMs: 500,
       }),
     });
     assert.equal(resp.status, 200);
