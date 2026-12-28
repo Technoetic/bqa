@@ -9464,10 +9464,10 @@ async function runVisionCascadeCore({
     }
 
     // Opt-in Tier 2.5b: Regularized 1D Richardson-Lucy scanline deconvolution (gated by Blur Gate)
-    if (deconvolve1D && blurMetrics?.shouldInvokeDeblur && elapsed() < budgetMs) {
+    if (deconvolve1D && blurMetrics?.shouldInvokeDeblur) {
       if (width > MAX_DECONVOLVE_LEN) {
         pushAttempt("tier2_5_rl_deconvolve", "skipped_limit", "DECONVOLVE_SIGNAL_LIMIT_EXCEEDED");
-      } else {
+      } else if (elapsed() < budgetMs) {
         const rlHit = decode1DWithDeconvolution(gray, width, height, {
           invertLuminance,
           minAgreement,
