@@ -50,7 +50,7 @@ Total catalogued codes: **38**.
 
 | code | kind | paths | legacy error(s) | summary |
 | --- | --- | --- | --- | --- |
-| `input.invalid_option` | error | cli, rest, api | `INVALID_OPTION`, `INVALID_PAYLOAD_TYPE`, `INVALID_PAYLOAD_UTF8`, `CONFLICTING_PAYLOADS`, `INVALID_HRI`, `INVALID_COPIES`, `INVALID_BASE64`, `INVALID_TRIALS`, `INVALID_STRESS_POLICY`, `INVALID_ALPHA`, `INVALID_BASELINE_RATE`, `INVALID_RCR_INPUT`, `INVALID_ARTWORK_INPUT` | Request option, payload encoding, or stress policy parameter is invalid. |
+| `input.invalid_option` | error | cli, rest, api | `INVALID_OPTION`, `INVALID_PAYLOAD_TYPE`, `INVALID_PAYLOAD_UTF8`, `CONFLICTING_PAYLOADS`, `INVALID_HRI`, `INVALID_COPIES`, `INVALID_BASE64`, `INVALID_TRIALS`, `INVALID_STRESS_POLICY`, `INVALID_ALPHA`, `INVALID_BASELINE_RATE`, `INVALID_RCR_INPUT`, `INVALID_ARTWORK_INPUT`, `INVALID_CALIBRATION_RECORDS`, `INVALID_EVIDENCE_RECORDS`, `INVALID_COOCCURRENCE_EVENTS` | Request option, payload encoding, or stress policy parameter is invalid. |
 
 ## ISO verifier records (`verifier`)
 
@@ -79,7 +79,7 @@ Total catalogued codes: **38**.
 | code | kind | paths | legacy error(s) | summary |
 | --- | --- | --- | --- | --- |
 | `periodic.grid_limit_exceeded` | error | cli, api | `PERIODIC_GRID_LIMIT_EXCEEDED`, `PERIODIC_SAMPLE_LIMIT_EXCEEDED`, `BURST_SAMPLE_LIMIT_EXCEEDED` | Periodic periodogram or linear burst segmentation exceeded deterministic compute bounds. |
-| `periodic.invalid_input` | error | cli, api | `INVALID_PERIODIC_SAMPLES`, `INVALID_PERIODIC_SAMPLE`, `INVALID_BURST_SAMPLES`, `UNSORTED_TIMESTAMPS`, `INVALID_FLEET_STRATA`, `INVALID_RECURRENCE_EVENTS` | Periodic defect, burst segmentation, fleet heterogeneity, or recurrence independence received malformed input. |
+| `periodic.invalid_input` | error | cli, api | `INVALID_PERIODIC_SAMPLES`, `INVALID_PERIODIC_SAMPLE`, `INVALID_BURST_SAMPLES`, `UNSORTED_TIMESTAMPS`, `INVALID_FLEET_STRATA`, `INVALID_RECURRENCE_EVENTS`, `INVALID_SPATIAL_VET_INPUT`, `INVALID_DRIFT_SAMPLES` | Periodic defect, burst segmentation, fleet heterogeneity, or recurrence independence received malformed input. |
 
 ## Printer command emission (`printer`)
 
@@ -120,6 +120,6 @@ Total catalogued codes: **38**.
 | `vision.binarization_conflict` | error | vision, api | `CONFLICTING_BINARIZATION_RESULTS` | Tier 2.5 multi-stage binarization vote failed to achieve 3-of-4 consensus. |
 | `vision.cascade_fallback_used` | info | vision, api | `CASCADE_FALLBACK_USED` | A fallback tier (Tier 2, Tier 2.5, or Tier 3) rescued decoding after earlier stages produced no read. |
 | `vision.closed_set_rejected` | error | vision, api | `NOT_IN_CLOSED_SET`, `INVALID_CLOSED_SET` | Decoded payload digest did not match the opt-in closed-set allowlist or closedSet input was malformed. |
-| `vision.invalid_input` | error | vision, rest, api | `INVALID_DECODE_INPUT`, `GRAY_LENGTH_MISMATCH`, `INVALID_OPTICAL_INPUT`, `INVALID_BLUR_INPUT` | Vision decode or optical calculator received malformed image buffer dimensions or parameters. |
+| `vision.invalid_input` | error | vision, rest, api | `INVALID_DECODE_INPUT`, `GRAY_LENGTH_MISMATCH`, `INVALID_OPTICAL_INPUT`, `INVALID_BLUR_INPUT`, `INVALID_HOMOGRAPHY_QUAD` | Vision decode or optical calculator received malformed image buffer dimensions or parameters. |
 | `vision.no_read_or_timeout` | error, unavailable | vision, approval, rest, api | `NO_READ`, `TIER3_TIMEOUT`, `OFFLINE_READER_ERROR`, `STRESS_NO_READ_LIMIT`, `RENDER_SUPERSEDED` | No valid barcode was decoded within the dispatch budget, or the offline reader was unavailable. |
 | `vision.stack_limit_exceeded` | error | vision, api | `LUCKY_STACK_FRAME_LIMIT_EXCEEDED`, `DECONVOLVE_SIGNAL_LIMIT_EXCEEDED`, `RCR_LIMIT_EXCEEDED` | Multi-frame lucky stacking, 1D Richardson-Lucy deconvolution, or RCR outlier filtering exceeded deterministic compute limits. |

@@ -47,6 +47,7 @@ test("Process & license isolation: lib/ and vendor/ contain zero GPL/external or
     { label: "External C oracle gs1encoders / zbar / zint / libdmtx import", re: /\b(?:from|import|require)\s*\(?["'][^"']*(?:gs1encoders|libgs1|zbar|zint|libdmtx)[^"']*["']/i },
     { label: "Upstream axionMultiPhysics code import", re: /\b(?:from|import|require)\s*\(?["'][^"']*axionMultiPhysics[^"']*["']/i },
     { label: "UNC Non-Commercial robust-outlier-rejection import", re: /\b(?:from|import|require)\s*\(?["'][^"']*(?:robust-outlier-rejection|nickk124)[^"']*["']/i },
+    { label: "Upstream photutils / quirc / rqrr / tls / astroscrappy import", re: /\b(?:from|import|require)\s*\(?["'][^"']*(?:photutils|quirc|rqrr|hippke|transitleastsquares|astroscrappy)[^"']*["']/i },
     { label: "Remote CDN loader (jsdelivr/unpkg/cdnjs)", re: /https?:\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com)/i },
     { label: "GPL license header copied into lib/", re: /GNU GENERAL PUBLIC LICENSE/i },
   ];
@@ -79,4 +80,8 @@ test("docs/references.md documents clean-room concept-only boundaries for GPL an
   assert.match(refs, /BSD-3-Clause/i, "docs/references.md must disclose BSD-3-Clause conceptual reference boundary");
   assert.match(refs, /nickk124\/robust-outlier-rejection/i, "docs/references.md must cite nickk124/robust-outlier-rejection");
   assert.match(refs, /UNC Non-Commercial/i, "docs/references.md must disclose UNC Non-Commercial conceptual-only boundary");
+  assert.match(refs, /astropy\/photutils/i, "docs/references.md must cite astropy/photutils");
+  assert.match(refs, /dlbeer\/quirc/i, "docs/references.md must cite dlbeer/quirc");
+  assert.match(refs, /WanzenBug\/rqrr/i, "docs/references.md must cite WanzenBug/rqrr");
+  assert.match(refs, /hippke\/tls/i, "docs/references.md must cite hippke/tls");
 });
