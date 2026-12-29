@@ -1,7 +1,7 @@
 {
   "name": "mes-barcode-bqa",
-  "version": "0.7.0",
-  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. v0.7.0 adds BLS/Sparse-BLS/L1 periodic dip detectors, spatial pixel/column defect vetting, multi-device ensemble drift & gapped coherence, L.A.Cosmic glare masking -> RS erasure bridging, 2D illumination flattening, 4-point projective homography rectification, 2D upsampled DFT sub-pixel shift, boundary-safe BID/MISE deconvolution, and stratified predictor reliability / evidence-basis ladder / co-occurrence / conformal grade interval calibration.",
+  "version": "0.8.0",
+  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. v0.8.0 validates caller-supplied measurement provenance, uses the same scoped calibration pairs for reliability and grade intervals, and separates unknown outcomes from measured failure contrasts with run-blocked permutation diagnostics.",
   "type": "module",
   "license": "MIT",
   "engines": {

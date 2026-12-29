@@ -34,6 +34,7 @@
     "v060-vision-lucky-rl-rcr-radon.test.mjs",
     "v070-bls-spatial-drift-calibration.test.mjs",
     "v070-vision-glare-illumination-homography.test.mjs",
+    "v080-evidence-calibration-scope.test.mjs",
     "verifier-parameters-strict.test.mjs",
     "vision-cascade.test.mjs"
   ],
