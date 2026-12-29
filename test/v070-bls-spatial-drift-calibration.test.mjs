@@ -1,4 +1,5 @@
 import test from "node:test";
+import { fixturePhysicalEvidence, fixtureMeasuredPairs } from "./calibration-provenance-fixture.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -288,7 +289,7 @@ test("assessPredictorReliability: classifies reliable/partial/unreliable/unmeasu
     { ...stratum, predictedGrade: 4.0, physicalIsoGrade: 4.0, physicalIsPredicted: true },
     { ...stratum, predictedGrade: 4.0, physicalIsoGrade: 4.0, isCertification: false },
   ];
-  const rel = assessPredictorReliability(stratum, reliablePairs);
+  const rel = assessPredictorReliability(stratum, fixtureMeasuredPairs(reliablePairs));
   assert.equal(rel.verdict, "reliable");
   assert.equal(rel.informationValue, "stratum_specific");
   assert.equal(rel.nMatched, 5);
@@ -302,12 +303,12 @@ test("assessPredictorReliability: classifies reliable/partial/unreliable/unmeasu
     { ...stratum, substrate: "gloss_foil", predictedGrade: 3.7, physicalIsoGrade: 1.4, measuredByVerifier: true },
     { ...stratum, substrate: "gloss_foil", predictedGrade: 3.3, physicalIsoGrade: 1.1, measuredByVerifier: true },
   ];
-  const unrel = assessPredictorReliability({ ...stratum, substrate: "gloss_foil" }, unreliablePairs);
+  const unrel = assessPredictorReliability({ ...stratum, substrate: "gloss_foil" }, fixtureMeasuredPairs(unreliablePairs));
   assert.equal(unrel.verdict, "unreliable");
   assert.equal(unrel.informationValue, "high_transferable_warning");
   assert.ok(unrel.optimismBias > 1.5);
 
-  const unmeas = assessPredictorReliability({ symbology: "QR", substrate: "ceramic" }, reliablePairs);
+  const unmeas = assessPredictorReliability({ symbology: "QR", substrate: "ceramic" }, fixtureMeasuredPairs(reliablePairs));
   assert.equal(unmeas.verdict, "unmeasured");
   assert.equal(unmeas.informationValue, "none");
 });
@@ -346,7 +347,7 @@ test("classifyVerificationBasis: enforces 5-rung evidence ladder, separates meas
   const strong = classifyVerificationBasis(
     [
       { type: "artwork_prediction", predicted: true, overallGrade: 3.4 },
-      { type: "iso_verifier", overallGrade: 3.2, isCertification: true },
+      { ...fixturePhysicalEvidence(0), type: "iso_verifier", overallGrade: 3.2, isCertification: true },
     ],
     { claimedStatus: "iso_certified" },
   );
@@ -362,25 +363,27 @@ test("analyzeFailureCooccurrence: computes with/without contrast lift, enforces 
   // 4 distinct runs: high failure rate specifically when ribbon='LOT-X' AND NOT speed='slow'
   for (let r = 1; r <= 4; r++) {
     for (let i = 0; i < 6; i++) {
-      events.push({ runId: `R${r}`, ribbon: "LOT-X", speed: "fast", failed: i < 5 }); // 20/24 fail
+      events.push({ eventId: `E${events.length}`, runId: `R${r}`, ribbon: "LOT-X", speed: "fast", failed: i < 5 }); // 20/24 fail
     }
     for (let i = 0; i < 6; i++) {
-      events.push({ runId: `R${r}`, ribbon: "LOT-X", speed: "slow", failed: i === 0 }); // 4/24 fail
+      events.push({ eventId: `E${events.length}`, runId: `R${r}`, ribbon: "LOT-X", speed: "slow", failed: i === 0 }); // 4/24 fail
     }
     for (let i = 0; i < 12; i++) {
-      events.push({ runId: `R${r}`, ribbon: "LOT-Y", speed: "fast", failed: i === 0 }); // 4/48 fail
+      events.push({ eventId: `E${events.length}`, runId: `R${r}`, ribbon: "LOT-Y", speed: "fast", failed: i === 0 }); // 4/48 fail
     }
   }
 
   const co1 = analyzeFailureCooccurrence(events, {
     withCondition: { ribbon: "LOT-X" },
     withoutCondition: { speed: "slow" },
+    assumeWithinRunExchangeability: true,
     seed: 99,
     permutations: 300,
   });
   const co2 = analyzeFailureCooccurrence(events, {
     withCondition: { ribbon: "LOT-X" },
     withoutCondition: { speed: "slow" },
+    assumeWithinRunExchangeability: true,
     seed: 99,
     permutations: 300,
   });
@@ -434,7 +437,7 @@ test("calibrateConformalGradeInterval: finite-sample split, weighted covariate-s
   ];
 
   // Split conformal at 90% coverage (alpha=0.1, n=10 -> ceil((10+1)*0.9)=10th residual = 0.4)
-  const split = calibrateConformalGradeInterval(3.1, pairs, { alpha: 0.1 });
+  const split = calibrateConformalGradeInterval(3.1, fixtureMeasuredPairs(pairs), { alpha: 0.1 });
   assert.equal(split.algorithm, "split-conformal-grade-interval");
   assert.equal(split.estimable, true);
   assert.equal(split.predicted, true);
@@ -450,7 +453,7 @@ test("calibrateConformalGradeInterval: finite-sample split, weighted covariate-s
     weight: idx === 6 ? 8.0 : 1.0,
     measurementError: 0.15,
   }));
-  const weighted = calibrateConformalGradeInterval(3.1, weightedPairs, {
+  const weighted = calibrateConformalGradeInterval(3.1, fixtureMeasuredPairs(weightedPairs), {
     alpha: 0.1,
     testMeasurementError: 0.1,
   });
@@ -511,7 +514,8 @@ test("overlayLabelDiagnostics: opt-in v0.7.0 panels 10-13 attach cleanly in sepa
   assert.equal(def.panels.length, 6);
 
   // Opt-in all 4 v0.7.0 panels
-  const calibrationPairs = Array.from({ length: 6 }, () => ({
+  const calibrationPairs = Array.from({ length: 6 }, (_, i) => ({
+    ...fixturePhysicalEvidence(i),
     symbology: "CODE128",
     moduleDots: 3,
     predictedGrade: 3.5,
@@ -530,8 +534,8 @@ test("overlayLabelDiagnostics: opt-in v0.7.0 panels 10-13 attach cleanly in sepa
   }
   const coEvents = [];
   for (let r = 1; r <= 3; r++) {
-    for (let i = 0; i < 6; i++) coEvents.push({ runId: `R${r}`, ribbon: "BAD", failed: i < 5 });
-    for (let i = 0; i < 6; i++) coEvents.push({ runId: `R${r}`, ribbon: "GOOD", failed: false });
+    for (let i = 0; i < 6; i++) coEvents.push({ eventId: `E${coEvents.length}`, runId: `R${r}`, ribbon: "BAD", failed: i < 5 });
+    for (let i = 0; i < 6; i++) coEvents.push({ eventId: `E${coEvents.length}`, runId: `R${r}`, ribbon: "GOOD", failed: false });
   }
 
   const ext = await overlayLabelDiagnostics(baseReq, {
@@ -539,7 +543,7 @@ test("overlayLabelDiagnostics: opt-in v0.7.0 panels 10-13 attach cleanly in sepa
     calibrationPairs,
     verificationEvidence,
     ensembleSamples,
-    cooccurrenceSpec: { events: coEvents, withCondition: { ribbon: "BAD" } },
+    cooccurrenceSpec: { events: coEvents, withCondition: { ribbon: "BAD" }, assumeWithinRunExchangeability: true },
   });
   assert.equal(ext.panels.length, 10);
   const ids = ext.panels.map((p) => p.id);
@@ -578,13 +582,13 @@ test("CLI barcode-bqa periodic (bls/sbls/l1/drift/cooccur) and calibrate subcomm
     }
     const events = [];
     for (let r = 1; r <= 3; r++) {
-      for (let i = 0; i < 6; i++) events.push({ runId: `R${r}`, lot: "X", failed: i < 5 });
-      for (let i = 0; i < 6; i++) events.push({ runId: `R${r}`, lot: "Y", failed: false });
+      for (let i = 0; i < 6; i++) events.push({ eventId: `E${events.length}`, runId: `R${r}`, lot: "X", failed: i < 5 });
+      for (let i = 0; i < 6; i++) events.push({ eventId: `E${events.length}`, runId: `R${r}`, lot: "Y", failed: false });
     }
     fs.writeFileSync(periodicPath, JSON.stringify({
       samples,
       ensembleSamples,
-      cooccurrenceSpec: { events, withCondition: { lot: "X" } },
+      cooccurrenceSpec: { events, withCondition: { lot: "X" }, assumeWithinRunExchangeability: true },
     }));
 
     for (const [mode, field] of [
@@ -612,6 +616,7 @@ test("CLI barcode-bqa periodic (bls/sbls/l1/drift/cooccur) and calibrate subcomm
       stratum: { symbology: "CODE128", moduleDots: 3 },
       predictedGrade: 3.1,
       calibrationPairs: Array.from({ length: 6 }, (_, i) => ({
+        ...fixturePhysicalEvidence(i),
         symbology: "CODE128",
         moduleDots: 3,
         predictedGrade: 3.2,

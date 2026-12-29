@@ -1,4 +1,4 @@
-# BarcodeQA (`mes-barcode-bqa`) v0.7.0 — LLM & Operator Navigation Guide
+# BarcodeQA (`mes-barcode-bqa`) v0.8.0 — LLM & Operator Navigation Guide
 
 > Zero-runtime-dependency industrial Barcode Quality Assurance (BQA) engine for Web MES, thermal transfer printers (TPCL / ZPL II), GS1 Release 26.0 / GS1 Digital Link / EPC URN / EPCIS 2.0.1, and offline barcode verification.
 > Runs on Node.js >= 22.16.0 (ESM) and browsers (`dist/mes-barcode-bqa.mjs`, `dist/mes-barcode-bqa.global.js`). `lib/core/*` has zero `node:*` imports.
@@ -72,3 +72,6 @@
 - `docs/verification.md` — Verification methodology and evidence boundaries.
 - `docs/standards-and-math.md` — GS1 / ISO geometry, integer-dot math, Clopper-Pearson & SAVi LCL, RS erasure, EPC/EPCIS, GLS/BLS/L1/PDRS/DerSimonian-Laird/ensemble-drift, DONUTS/Lucky/RL/BID/RCR/Radon/L.A.Cosmic/illumination/homography/DFT, conformal calibration.
 - `docs/references.md` — Numbered bibliography (103 references) and license boundaries.
+
+## v0.8.0 calibration evidence migration
+- `calibrate` and `periodic --mode cooccur`: see [calibration evidence contract](docs/calibration-evidence.md). Bare source labels, repeated units, cross-stratum pooling, unknown outcomes and missing run/event IDs no longer support high-rung or inferential claims. Caller-supplied records are not authenticated physical evidence.

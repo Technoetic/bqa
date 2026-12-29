@@ -566,6 +566,7 @@ async function main() {
       out.cooccurrence = analyzeFailureCooccurrence(spec.events, {
         withCondition: spec.withCondition,
         withoutCondition: spec.withoutCondition ?? null,
+        assumeWithinRunExchangeability: spec.assumeWithinRunExchangeability ?? false,
         alpha,
       });
     }
@@ -616,6 +617,7 @@ async function main() {
           alpha,
           testWeight: doc.testWeight ?? 1.0,
           testMeasurementError: doc.testMeasurementError ?? 0,
+          stratum: doc.stratum ?? {},
         });
       }
     }

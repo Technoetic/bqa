@@ -1,4 +1,5 @@
 import test from "node:test";
+import { fixturePhysicalEvidence } from "./calibration-provenance-fixture.mjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -556,7 +557,7 @@ test("Browser bundle parity: built dist/mes-barcode-bqa.mjs exports all v0.7.0 c
   for (const name of expected) {
     assert.ok(mod[name] !== undefined, `dist/mes-barcode-bqa.mjs missing v0.7.0 export: ${name}`);
   }
-  assert.equal(mod.BQA_ENGINE_VERSION, "0.7.0");
+  assert.equal(mod.BQA_ENGINE_VERSION, "0.8.0");
 });
 
 test("REST /bqa/v1/decode opt-in flattenIllumination, maskGlare, and evidenceBlocks flags preserve defaults and surface non-merged blocks", async () => {
@@ -606,7 +607,8 @@ test("REST /bqa/v1/diagnose opt-in v0.7.0 calibrationPairs, verificationEvidence
   const srv = createBqaServer({ host: "127.0.0.1", port: 0, token });
   const { port } = await srv.listen();
   try {
-    const calibrationPairs = Array.from({ length: 5 }, () => ({
+    const calibrationPairs = Array.from({ length: 5 }, (_, i) => ({
+      ...fixturePhysicalEvidence(i),
       symbology: "CODE128",
       moduleDots: 3,
       predictedGrade: 3.3,
@@ -621,8 +623,8 @@ test("REST /bqa/v1/diagnose opt-in v0.7.0 calibrationPairs, verificationEvidence
     }
     const events = [];
     for (let r = 1; r <= 3; r++) {
-      for (let i = 0; i < 6; i++) events.push({ runId: `R${r}`, head: "H1", failed: i < 5 });
-      for (let i = 0; i < 6; i++) events.push({ runId: `R${r}`, head: "H2", failed: false });
+      for (let i = 0; i < 6; i++) events.push({ eventId: `E${events.length}`, runId: `R${r}`, head: "H1", failed: i < 5 });
+      for (let i = 0; i < 6; i++) events.push({ eventId: `E${events.length}`, runId: `R${r}`, head: "H2", failed: false });
     }
 
     const resp = await fetch(`http://127.0.0.1:${port}/bqa/v1/diagnose`, {
@@ -641,12 +643,12 @@ test("REST /bqa/v1/diagnose opt-in v0.7.0 calibrationPairs, verificationEvidence
           records: [{ type: "artwork_prediction", predicted: true, overallGrade: 3.3 }],
         },
         ensembleSamples,
-        cooccurrenceSpec: { events, withCondition: { head: "H1" } },
+        cooccurrenceSpec: { events, withCondition: { head: "H1" }, assumeWithinRunExchangeability: true },
       }),
     });
     assert.equal(resp.status, 200);
     const body = await resp.json();
-    assert.equal(body.version, "0.7.0");
+    assert.equal(body.version, "0.8.0");
     assert.equal(body.panels.length, 10);
     const byId = Object.fromEntries(body.panels.map((p) => [p.id, p]));
     assert.equal(byId.predictor_reliability.status, "ok");
