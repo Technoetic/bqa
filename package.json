@@ -1,7 +1,7 @@
 {
   "name": "mes-barcode-bqa",
-  "version": "0.9.0",
-  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. v0.9.0 adds opt-in AIM symbology-identifier scan inspection, SARIF 2.1.0 audit output with baseline/suppression, an SPC axis (Laney p-prime, EWMA, Bernoulli CUSUM, percentile Ppk, I-MR) and measurement-system analysis (attribute agreement, weighted kappa, ICC(2,1), Bland-Altman). Defaults unchanged.",
+  "version": "0.10.0",
+  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. v0.10.0 corrects opt-in MSA/SPC evidence and adds offline benchmark controls. Default approval unchanged.",
   "type": "module",
   "license": "MIT",
   "engines": {

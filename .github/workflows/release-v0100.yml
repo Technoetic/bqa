@@ -1,0 +1,59 @@
+name: Publish BarcodeQA v0.10.0
+on:
+  workflow_run:
+    workflows: [Verify MES Barcode BQA]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: barcodeqa-v0100-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate tested main commit and approved release scope
+        id: guard
+        env:
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$VERIFIED_SHA"
+          if [ "$(node -p 'require("./package.json").version')" != '0.10.0' ]; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$VERIFIED_SHA"
+          test -s docs/releases/v0.10.0.md
+          test "$(git show HEAD:docs/releases/v0.10.0.md | head -n 1)" = '# BarcodeQA v0.10.0'
+          # Never replace an existing release or tag. Explicit API responses only.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.tag_name == "v0.10.0") | .id')
+          if [ -n "$existing" ]; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test -z "$(git tag --list v0.10.0)"
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+      - name: Publish checked source archive and SHA-256
+        if: steps.guard.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$VERIFIED_SHA"
+          TZ=UTC git -c core.autocrlf=false archive --format=zip --prefix=mes-barcode-bqa-0.10.0/ --output=/tmp/mes-barcode-bqa-0.10.0.zip "$VERIFIED_SHA"
+          (cd /tmp && sha256sum mes-barcode-bqa-0.10.0.zip > SHA256SUMS.txt)
+          gh release create v0.10.0 /tmp/mes-barcode-bqa-0.10.0.zip /tmp/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$VERIFIED_SHA" --title 'BarcodeQA v0.10.0' --notes-file docs/releases/v0.10.0.md --latest

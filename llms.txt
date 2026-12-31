@@ -1,4 +1,4 @@
-# BarcodeQA (`mes-barcode-bqa`) v0.9.0 — LLM & Operator Navigation Guide
+# BarcodeQA (`mes-barcode-bqa`) v0.10.0 — LLM & Operator Navigation Guide
 
 > Zero-runtime-dependency industrial Barcode Quality Assurance (BQA) engine for Web MES, thermal transfer printers (TPCL / ZPL II), GS1 Release 26.0 / GS1 Digital Link / EPC URN / EPCIS 2.0.1, and offline barcode verification.
 > Runs on Node.js >= 22.16.0 (ESM) and browsers (`dist/mes-barcode-bqa.mjs`, `dist/mes-barcode-bqa.global.js`). `lib/core/*` has zero `node:*` imports.
@@ -21,7 +21,7 @@
 
 - `check --project <dir> [--fail-on-finding] [--json] [--format sarif [--baseline <file>] [--suppressions <file>]]` — Audit a Web MES codebase against 21 static controls (`B01`–`B21`) + hidden Unicode scan; opt-in SARIF 2.1.0 with all-runs baseline and expiring suppressions.
 - `aim --payload <str> [--expected GS1_128] [--expected-gs1|--expected-non-gs1] [--json]` — Cross-check an AIM symbology identifier against payload grammar and station expectation.
-- `spc --in <json-file> [--mode laney|ewma|cusum|ppk|imr] [--json]` — Opt-in SPC axis: Laney p-prime, EWMA, Bernoulli CUSUM, percentile Ppk, I-MR (continuous subscores only).
+- `spc --in <json-file> [--mode laney|ewma|cusum|ppk|imr|rare|g] [--json]` — Opt-in SPC axis: Laney p-prime, EWMA, Bernoulli CUSUM, percentile Ppk, I-MR (continuous subscores only).
 - `msa --in <json-file> [--mode attribute|kappa|icc|bland-altman] [--json]` — Opt-in measurement-system analysis with bias reported beside agreement.
 - `approve --payload <str> [--symbology ...] [--printer ...] [--label ...] [--sst ...] [--dots <int>] [--svg-out <file>] [--png-out <file>] [--stress] [--json]` — Run 6-gate pre-print approval and optionally emit 1-bit SVG/PNG.
 - `plan --payload <str> [--symbology ...] [--printer ...] [--label ...] [--max-no-reads 0..13]` — Recommend integer dot pitch across valid SST candidates.
@@ -74,10 +74,15 @@
 - `docs/reference/error-codes.md` — Generated error code catalogue (38 codes).
 - `docs/verification.md` — Verification methodology and evidence boundaries.
 - `docs/standards-and-math.md` — GS1 / ISO geometry, integer-dot math, Clopper-Pearson & SAVi LCL, RS erasure, EPC/EPCIS, GLS/BLS/L1/PDRS/DerSimonian-Laird/ensemble-drift, DONUTS/Lucky/RL/BID/RCR/Radon/L.A.Cosmic/illumination/homography/DFT, conformal calibration.
-- `docs/references.md` — Numbered bibliography (115 references) and license boundaries.
+- `docs/references.md` — Numbered bibliography (124 references) and license boundaries.
 
 ## v0.8.0 calibration evidence migration
 - `calibrate` and `periodic --mode cooccur`: see [calibration evidence contract](docs/calibration-evidence.md). Bare source labels, repeated units, cross-stratum pooling, unknown outcomes and missing run/event IDs no longer support high-rung or inferential claims. Caller-supplied records are not authenticated physical evidence.
 
 ## v0.9.0 opt-in axes
 - `aim`, `spc`, `msa` commands and `check --format sarif` are opt-in; default outputs unchanged. SARIF suppressions require justification + future expiry; expired suppressions flag instead of suppressing. Grade notation (`formatVerifierGradeNotation`) is not an ISO/IEC 15426 test. AIAG MSA thresholds are industry practice, not a barcode standard.
+
+## v0.10.0 evidence guardrails
+- See [MSA/SPC evidence](docs/msa-spc-evidence.md): repeat-aware, row-order-independent MSA v2; separate item/class/trial rates; fixed-sample rare-event intervals and geometric g-chart; degenerate/insufficient Ppk withheld.
+- See [compound drift benchmark](docs/compound-drift-benchmark.md): fixed synthetic controls, not field performance.
+- See [real image benchmark](docs/real-image-benchmark.md): caller-owned hashed full frames, separate direct/retry-enabled scope, exact bytes, unsafe multi-label accept and timing.

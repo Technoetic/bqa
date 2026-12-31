@@ -175,7 +175,9 @@ test("EWMA and Bernoulli CUSUM detect sustained shifts, stay silent in control",
 test("percentile Ppk and I-MR handle one-sided specs and reject bad input", () => {
   const grades = Array.from({ length: 200 }, (_, i) => 2.0 + (i % 10) * 0.1);
   const ppk = percentilePpk(grades, { lsl: 1.5 });
-  assert.ok(ppk.ppk > 0.5);
+  assert.equal(ppk.ppk, null);
+  assert.equal(ppk.status, "insufficient_tail_support");
+  assert.ok(ppk.empiricalPpk > 0.5);
   assert.equal(ppk.ppu, null);
   assert.throws(() => percentilePpk(grades, {}), RangeError);
   assert.throws(() => percentilePpk([1, 2, 3], { lsl: 1 }), RangeError);
