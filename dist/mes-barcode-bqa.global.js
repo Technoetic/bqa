@@ -1,4 +1,4 @@
-/* mes-barcode-bqa v0.9.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
+/* mes-barcode-bqa v0.10.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
 
 (function (globalScope) {
   "use strict";
@@ -14,7 +14,7 @@
  * - Industrial 600 dpi class: 23.6 dots/mm (600 dpi) / 24.0 dots/mm (609.6 dpi)
  */
 
-const BQA_ENGINE_VERSION = "0.9.0";
+const BQA_ENGINE_VERSION = "0.10.0";
 const GS1_RELEASE_DEFAULT = "26.0";
 
 const PRINTER_PROFILES = Object.freeze({
@@ -18261,20 +18261,22 @@ function laneyPChart(subgroups, { baselineCount = null, k = 3 } = {}) {
     const se = Math.sqrt((pBar * (1 - pBar)) / s.trials);
     return se === 0 ? 0 : (s.p - pBar) / se;
   });
-  const sigmaZRaw = sampleStdev(zScores);
-  const sigmaZ = Math.max(1, sigmaZRaw);
+  const baselineDegenerate = pBar === 0 || pBar === 1;
+  const sigmaZRaw = baselineDegenerate ? null : sampleStdev(zScores);
+  const sigmaZ = baselineDegenerate ? null : Math.max(1, sigmaZRaw);
   const points = norm.map((s, i) => {
     const se = Math.sqrt((pBar * (1 - pBar)) / s.trials);
-    const ucl = Math.min(1, pBar + k * sigmaZ * se);
-    const lcl = Math.max(0, pBar - k * sigmaZ * se);
-    return { index: i, trials: s.trials, failures: s.failures, p: s.p, ucl, lcl, inBaseline: i < base, alarm: s.p > ucl || s.p < lcl };
+    const ucl = baselineDegenerate ? null : Math.min(1, pBar + k * sigmaZ * se);
+    const lcl = baselineDegenerate ? null : Math.max(0, pBar - k * sigmaZ * se);
+    return { index: i, trials: s.trials, failures: s.failures, p: s.p, ucl, lcl, inBaseline: i < base, alarm: baselineDegenerate ? null : s.p > ucl || s.p < lcl };
   });
   return {
     method: "laney-p-prime",
     pBar,
     sigmaZ,
     sigmaZRaw,
-    overdispersed: sigmaZRaw > 1,
+    overdispersed: baselineDegenerate ? null : sigmaZRaw > 1,
+    status: baselineDegenerate ? "degenerate_baseline" : "descriptive_chart",
     baselineCount: base,
     k,
     points,
@@ -18369,21 +18371,79 @@ function percentilePpk(values, { lsl = null, usl = null } = {}) {
   const p00135 = empiricalQuantile(values, 0.00135);
   const median = empiricalQuantile(values, 0.5);
   const p99865 = empiricalQuantile(values, 0.99865);
-  const lower = lsl === null ? null : (median - lsl) / Math.max(median - p00135, Number.EPSILON);
-  const upper = usl === null ? null : (usl - median) / Math.max(p99865 - median, Number.EPSILON);
-  const ppk = Math.min(...[lower, upper].filter((v) => v !== null));
+  if (![p00135, median, p99865].every(Number.isFinite)) throw new RangeError("quantiles outside finite numeric range");
+  const lowSpread = median - p00135;
+  const highSpread = p99865 - median;
+  const lower = lsl === null || lowSpread <= 0 ? null : (median - lsl) / lowSpread;
+  const upper = usl === null || highSpread <= 0 ? null : (usl - median) / highSpread;
+  const sideCount = Number(lsl !== null) + Number(usl !== null);
+  // Chance of observing at least one tail event under independent sampling.
+  // Bonferroni for two tails. This is a necessary sampling screen only,
+  // not a confidence interval for Ppk or a declaration of stable process.
+  const minTailSample = Math.ceil(Math.log(0.05 / sideCount) / Math.log1p(-0.00135));
+  const degenerate = (lsl !== null && (!Number.isFinite(lowSpread) || lower === null || !Number.isFinite(lower)))
+    || (usl !== null && (!Number.isFinite(highSpread) || upper === null || !Number.isFinite(upper)));
+  const status = degenerate ? "degenerate_tail" : values.length < minTailSample ? "insufficient_tail_support" : "descriptive_only";
+  const empiricalPpk = degenerate ? null : Math.min(...[lower, upper].filter(v => v !== null));
   return {
-    method: "percentile-ppk",
-    n: values.length,
-    median,
-    p00135,
-    p99865,
-    lsl,
-    usl,
-    ppl: lower,
-    ppu: upper,
-    ppk,
-    note: "Percentile Ppk replaces mu-/+3sigma with empirical 0.135/50/99.865 percentiles. Tail percentiles from small samples are unstable; n>=100 is advisable before quoting capability.",
+    method: "percentile-ppk", n: values.length, median, p00135, p99865, lsl, usl,
+    ppl: status === "descriptive_only" ? lower : null,
+    ppu: status === "descriptive_only" ? upper : null,
+    ppk: status === "descriptive_only" ? empiricalPpk : null,
+    empiricalPpk, status, minTailSample,
+    capabilityEstablished: false,
+    note: "Empirical 0.135/50/99.865 percentiles. A zero/undefined tail spread or insufficient tail sample withholds Ppk. The sampling screen assumes independence and only addresses observing at least one event in each required tail, not precision or stable capability. No process qualification.",
+  };
+}
+
+/** Exact two-sided binomial interval for a declared independent trial set.
+ * Without declaration report counts only; no inference for duplicate scans.
+ */
+function rareEventInterval({ trials, failures, independentTrials = false, alpha = 0.05 } = {}) {
+  if (!Number.isSafeInteger(trials) || trials < 0 || !Number.isSafeInteger(failures) || failures < 0 || failures > trials)
+    throw new RangeError("invalid trials/failures");
+  if (typeof independentTrials !== "boolean" || !Number.isFinite(alpha) || alpha <= 0 || alpha >= 1)
+    throw new RangeError("invalid independentTrials/alpha");
+  return {
+    method: "rare-event-clopper-pearson", trials, failures, rate: trials ? failures / trials : null, alpha,
+    independentTrialsDeclared: independentTrials,
+    interval: trials && independentTrials ? {
+      lower: clopperPearsonLowerBound(trials, trials - failures, alpha / 2),
+      upper: 1 - clopperPearsonLowerBound(trials, failures, alpha / 2),
+    } : null,
+    note: "Fixed-sample two-sided interval conditional on declared independent Bernoulli trials. Not field certification or a sequential guarantee.",
+  };
+}
+
+/** Geometric g chart: count non-events between successive observed failures.
+ * p0 is frozen, externally supplied. Use exact discrete tail probabilities.
+ * Incomplete first/tail gaps are not counted as completed intervals.
+ */
+function geometricGChart(outcomes, { p0, alpha = 0.05, startsAfterEvent = false } = {}) {
+  if (!Array.isArray(outcomes) || outcomes.length < 1 || outcomes.some(o => ![true, false, 0, 1].includes(o)))
+    throw new RangeError("outcomes must be a non-empty boolean/0/1 array");
+  if (!Number.isFinite(p0) || p0 <= 0 || p0 >= 1 || !Number.isFinite(alpha) || alpha <= 0 || alpha >= 1 || typeof startsAfterEvent !== "boolean")
+    throw new RangeError("invalid p0/alpha/startsAfterEvent");
+  let anchored = startsAfterEvent, gap = 0, initialCensored = null;
+  const intervals = [];
+  const logq = Math.log1p(-p0);
+  for (const [index, outcome] of outcomes.entries()) {
+    if (!(outcome === true || outcome === 1)) { gap++; continue; }
+    if (anchored) {
+      const shortTail = -Math.expm1((gap + 1) * logq);
+      const longTail = Math.exp(gap * logq);
+      intervals.push({ index, nonEvents: gap, shortTail, longTail,
+        shortAlarm: shortTail <= alpha / 2, longAlarm: longTail <= alpha / 2 });
+    } else initialCensored = gap;
+    anchored = true;
+    gap = 0;
+  }
+  return {
+    method: "geometric-g-chart", p0, alpha, intervals,
+    initialCensored, trailingCensored: gap, trailingAnchorKnown: anchored,
+    shortAlarms: intervals.filter(x => x.shortAlarm).map(x => x.index),
+    longAlarms: intervals.filter(x => x.longAlarm).map(x => x.index),
+    note: "Counts non-events per completed gap. Exact geometric marginal tails under fixed independent Bernoulli p0; no multiple-testing or sequential false-alarm guarantee. Incomplete gaps do not trigger alarms.",
   };
 }
 
@@ -18439,104 +18499,142 @@ function requirePairs(pairs, name = "pairs") {
   return pairs;
 }
 
-/**
- * Attribute agreement analysis.
- * records: [{ itemId, appraiser, verdict: boolean, reference?: boolean }]
- * Multiple records per (item, appraiser) are repeat trials.
- * verdict true means "read/accept". Reference, when present on any record
- * for an item, is the known truth for that item.
+/** Attribute agreement with order-independent repeat handling.
+ * IDs denote physical labels and optional repeated measurement identities.
+ * Without trial IDs repeats are unpaired; no inferred trial order.
+ * Independent-label confidence intervals require an explicit caller declaration.
  */
-function attributeAgreement(records) {
+function attributeAgreement(records, { independentItems = false, alpha = 0.05 } = {}) {
   if (!Array.isArray(records) || records.length < 2) throw new RangeError("records must be an array of at least 2 records");
+  if (typeof independentItems !== "boolean") throw new RangeError("independentItems must be boolean");
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 1) throw new RangeError("alpha must be within (0,1)");
   const byItem = new Map();
+  const validId = (x) => (typeof x === "string" && x.trim().length > 0) || Number.isSafeInteger(x);
   for (const [i, r] of records.entries()) {
-    if (!r || typeof r !== "object") throw new RangeError(`records[${i}] must be an object`);
-    if (r.itemId === undefined || r.itemId === null || String(r.itemId) === "") throw new RangeError(`records[${i}].itemId is required`);
-    if (typeof r.appraiser !== "string" || !r.appraiser) throw new RangeError(`records[${i}].appraiser is required`);
+    if (!r || typeof r !== "object" || Array.isArray(r)) throw new RangeError(`records[${i}] must be an object`);
+    if (!validId(r.itemId)) throw new RangeError(`records[${i}].itemId is required`);
+    if (typeof r.appraiser !== "string" || !r.appraiser.trim()) throw new RangeError(`records[${i}].appraiser is required`);
     if (typeof r.verdict !== "boolean") throw new RangeError(`records[${i}].verdict must be boolean`);
     if (r.reference !== undefined && typeof r.reference !== "boolean") throw new RangeError(`records[${i}].reference must be boolean when present`);
+    if (r.trialId !== undefined && !validId(r.trialId)) throw new RangeError(`records[${i}].trialId is invalid`);
     const key = String(r.itemId);
     if (!byItem.has(key)) byItem.set(key, { reference: undefined, byAppraiser: new Map() });
     const item = byItem.get(key);
     if (r.reference !== undefined) {
-      if (item.reference !== undefined && item.reference !== r.reference) {
-        throw new RangeError(`conflicting reference values for item ${key}`);
-      }
+      if (item.reference !== undefined && item.reference !== r.reference) throw new RangeError(`conflicting reference values for item ${key}`);
       item.reference = r.reference;
     }
-    if (!item.byAppraiser.has(r.appraiser)) item.byAppraiser.set(r.appraiser, []);
-    item.byAppraiser.get(r.appraiser).push(r.verdict);
+    if (!item.byAppraiser.has(r.appraiser)) item.byAppraiser.set(r.appraiser, { trials: [], ids: new Map() });
+    const group = item.byAppraiser.get(r.appraiser);
+    if (r.trialId !== undefined) {
+      const id = String(r.trialId);
+      if (group.ids.has(id)) throw new RangeError(`duplicate trialId for item ${key}, appraiser ${r.appraiser}`);
+      group.ids.set(id, r.verdict);
+    }
+    group.trials.push(r.verdict);
   }
   const appraisers = [...new Set(records.map((r) => r.appraiser))].sort();
-  const items = [...byItem.entries()];
-
-  const within = {};
-  for (const appraiser of appraisers) {
-    let judged = 0;
-    let consistent = 0;
-    for (const [, item] of items) {
-      const trials = item.byAppraiser.get(appraiser);
-      if (!trials || trials.length < 2) continue;
-      judged++;
-      if (trials.every((v) => v === trials[0])) consistent++;
-    }
-    within[appraiser] = {
-      itemsWithRepeats: judged,
-      consistentItems: consistent,
-      agreement: judged === 0 ? null : consistent / judged,
-    };
+  const items = [...byItem.values()];
+  for (const item of items) for (const group of item.byAppraiser.values()) {
+    if (group.ids.size !== 0 && group.ids.size !== group.trials.length) throw new RangeError("mixed identified and unidentified trials within item/appraiser");
   }
-
-  let betweenJudged = 0;
-  let betweenAgree = 0;
-  for (const [, item] of items) {
-    const verdicts = [];
-    for (const appraiser of appraisers) {
-      const trials = item.byAppraiser.get(appraiser);
-      if (trials?.length) verdicts.push(trials[0]);
-    }
-    if (verdicts.length < 2) continue;
-    betweenJudged++;
-    if (verdicts.every((v) => v === verdicts[0])) betweenAgree++;
-  }
-
-  const vsReference = {};
+  const fraction = (x, n) => n ? x / n : null;
+  const interval = (x, n) => independentItems && n ? {
+    lower: clopperPearsonLowerBound(n, n - x, alpha / 2),
+    upper: 1 - clopperPearsonLowerBound(n, x, alpha / 2),
+  } : null;
+  const measure = (x, n) => ({ count: x, denominator: n, rate: fraction(x, n), interval: interval(x, n) });
+  const within = new Map(), vsReference = new Map();
   for (const appraiser of appraisers) {
-    let judged = 0;
-    let correct = 0;
-    let misses = 0; // reference accept, appraiser reject (false alarm against good labels)
-    let falseAccepts = 0; // reference reject, appraiser accept (the dangerous direction)
-    for (const [, item] of items) {
+    let judged = 0, consistent = 0, refItems = 0, correct = 0;
+    let goodItems = 0, badItems = 0, misses = 0, falseAccepts = 0;
+    let goodTrials = 0, badTrials = 0, trialMisses = 0, trialFalseAccepts = 0, mixed = 0;
+    let unverifiedRepeats = 0;
+    for (const item of items) {
+      const group = item.byAppraiser.get(appraiser);
+      if (!group) continue;
+      const trials = group.trials;
+      if (trials.length >= 2) {
+        judged++;
+        if (trials.every(v => v === trials[0])) consistent++;
+        if (!group.ids.size) unverifiedRepeats++;
+      }
       if (item.reference === undefined) continue;
-      const trials = item.byAppraiser.get(appraiser);
-      if (!trials?.length) continue;
-      judged++;
-      const v = trials[0];
-      if (v === item.reference) correct++;
-      else if (item.reference === true) misses++;
-      else falseAccepts++;
+      refItems++;
+      const accepted = trials.filter(Boolean).length;
+      const rejected = trials.length - accepted;
+      if (accepted && rejected) mixed++;
+      if (item.reference) {
+        goodItems++;
+        goodTrials += trials.length;
+        trialMisses += rejected;
+        if (rejected) misses++;
+        else correct++;
+      } else {
+        badItems++;
+        badTrials += trials.length;
+        trialFalseAccepts += accepted;
+        if (accepted) falseAccepts++;
+        else correct++;
+      }
     }
-    vsReference[appraiser] = judged === 0 ? null : {
-      items: judged,
-      effectiveness: correct / judged,
-      missRate: misses / judged,
-      falseAcceptRate: falseAccepts / judged,
-      misses,
-      falseAccepts,
-    };
+    within.set(appraiser, {
+      itemsWithRepeats: judged, consistentItems: consistent, agreement: fraction(consistent, judged),
+      unidentifiedRepeatItems: unverifiedRepeats, confidenceInterval: interval(consistent, judged),
+    });
+    vsReference.set(appraiser, refItems === 0 ? null : {
+      items: refItems, effectiveness: fraction(correct, refItems),
+      missRate: fraction(misses, refItems), falseAcceptRate: fraction(falseAccepts, refItems),
+      misses, falseAccepts, mixedVerdictItems: mixed,
+      // Class-conditional, any failed trial per physical label. Never pool
+      // good and bad denominators, and do not treat repeated rows as independent.
+      missGivenGood: measure(misses, goodItems), falseAcceptGivenBad: measure(falseAccepts, badItems),
+      effectivenessInterval: interval(correct, refItems),
+      perTrial: {
+        trials: goodTrials + badTrials,
+        effectiveness: fraction(goodTrials + badTrials - trialMisses - trialFalseAccepts, goodTrials + badTrials),
+        missGivenGood: { count: trialMisses, denominator: goodTrials, rate: fraction(trialMisses, goodTrials) },
+        falseAcceptGivenBad: { count: trialFalseAccepts, denominator: badTrials, rate: fraction(trialFalseAccepts, badTrials) },
+        interval: null,
+      },
+    });
   }
-
+  let betweenJudged = 0, betweenAgree = 0, incompleteItems = 0;
+  let alignedTrialSets = 0, alignedTrialAgreement = 0, unpairedTrialSlots = 0, unidentifiedTrialItems = 0;
+  for (const item of items) {
+    const groups = [...item.byAppraiser.values()];
+    if (appraisers.length < 2 || groups.length !== appraisers.length) {
+      incompleteItems++;
+      continue;
+    }
+    betweenJudged++;
+    const verdicts = groups.flatMap(g => g.trials);
+    if (verdicts.every(v => v === verdicts[0])) betweenAgree++;
+    if (groups.every(g => g.ids.size > 0)) {
+      for (const id of new Set(groups.flatMap(g => [...g.ids.keys()]))) {
+        if (!groups.every(g => g.ids.has(id))) { unpairedTrialSlots++; continue; }
+        alignedTrialSets++;
+        if (groups.every(g => g.ids.get(id) === groups[0].ids.get(id))) alignedTrialAgreement++;
+      }
+    } else {
+      // Unknown number of comparable trials; count the item, not fake slots.
+      unidentifiedTrialItems++;
+    }
+  }
   return {
-    method: "attribute-agreement",
-    items: items.length,
-    appraisers,
-    withinAppraiser: within,
+    method: "attribute-agreement", analysisVersion: 2, items: items.length, appraisers,
+    withinAppraiser: Object.fromEntries(within),
     betweenAppraisers: {
-      itemsJudged: betweenJudged,
-      agreement: betweenJudged === 0 ? null : betweenAgree / betweenJudged,
+      itemsJudged: betweenJudged, agreement: fraction(betweenAgree, betweenJudged),
+      incompleteItems, confidenceInterval: interval(betweenAgree, betweenJudged),
+      perAlignedTrial: { sets: alignedTrialSets, matches: alignedTrialAgreement,
+        agreement: fraction(alignedTrialAgreement, alignedTrialSets), unpairedTrialSlots, unidentifiedTrialItems,
+        interval: null },
     },
-    vsReference,
-    note: "Effectiveness/miss/false-accept split follows AIAG MSA attribute-agreement practice (industry convention, not a barcode standard). Oversample boundary items (grades near the accept threshold); agreement on easy items proves little.",
+    vsReference: Object.fromEntries(vsReference),
+    confidence: { method: "clopper-pearson-two-sided", alpha, independentItemsDeclared: independentItems,
+      status: independentItems ? "conditional_on_caller_declaration" : "not_computed" },
+    note: "All-trials item agreement and per-trial rates are separate. missRate/falseAcceptRate use all referenced items; missGivenGood/falseAcceptGivenBad use class-specific items. Missing reference or denominator is null, not zero. Explicit trial IDs are required for aligned-trial agreement; repeated trials are not independent items. Caller independence and reference truth are not verified. Not an ISO barcode grade.",
   };
 }
 
@@ -18555,6 +18653,7 @@ function weightedKappa(pairs, { weights = "quadratic", categories = null } = {})
   const cats = categories ?? [...new Set(pairs.flat())].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (!Array.isArray(cats) || cats.length < 2) throw new RangeError("categories must contain at least 2 values");
   const idx = new Map(cats.map((c, i) => [c, i]));
+  if (idx.size !== cats.length) throw new RangeError("categories must be unique");
   const n = cats.length;
   const observed = Array.from({ length: n }, () => new Array(n).fill(0));
   for (const [a, b] of pairs) {
@@ -18640,7 +18739,9 @@ function intraclassCorrelation(matrix) {
  */
 function blandAltman(pairs) {
   requirePairs(pairs);
-  const diffs = pairs.map(([a, b], i) => {
+  const diffs = pairs.map((pair, i) => {
+    if (!Array.isArray(pair) || pair.length !== 2) throw new RangeError(`pairs[${i}] must be a [a, b] pair`);
+    const [a, b] = pair;
     if (typeof a !== "number" || !Number.isFinite(a) || typeof b !== "number" || !Number.isFinite(b)) {
       throw new RangeError(`pairs[${i}] must be finite numbers`);
     }
@@ -19229,7 +19330,7 @@ function installMesBarcodePlugin(config = {}) {
   };
 }
 
-  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, detectGlareMaskLaplacian, mapGlareMaskToCodewordErasures, flattenIllumination2D, rectifyPerspective2D, estimateShift2DPhaseCorrelation, deconvolve1DBid, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, detectPeriodicDipBls, detectPeriodic1Norm, vetSpatialDefectAttribution, auditEnsembleDeviceDrift, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, VERIFICATION_BASIS_LADDER, assessPredictorReliability, classifyVerificationBasis, analyzeFailureCooccurrence, calibrateConformalGradeInterval, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, inspectAimScanInput, formatVerifierGradeNotation, empiricalQuantile, laneyPChart, ewmaChart, bernoulliCusum, percentilePpk, individualsMovingRange, attributeAgreement, weightedKappa, intraclassCorrelation, blandAltman, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
+  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, detectGlareMaskLaplacian, mapGlareMaskToCodewordErasures, flattenIllumination2D, rectifyPerspective2D, estimateShift2DPhaseCorrelation, deconvolve1DBid, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, detectPeriodicDipBls, detectPeriodic1Norm, vetSpatialDefectAttribution, auditEnsembleDeviceDrift, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, VERIFICATION_BASIS_LADDER, assessPredictorReliability, classifyVerificationBasis, analyzeFailureCooccurrence, calibrateConformalGradeInterval, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, inspectAimScanInput, formatVerifierGradeNotation, empiricalQuantile, laneyPChart, ewmaChart, bernoulliCusum, percentilePpk, rareEventInterval, geometricGChart, individualsMovingRange, attributeAgreement, weightedKappa, intraclassCorrelation, blandAltman, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
   if (typeof globalScope !== "undefined") globalScope.MesBarcodeBqa = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);

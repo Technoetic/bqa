@@ -7,7 +7,7 @@
  *   check     Audit a Web MES codebase against 21 deterministic barcode controls (B01-B21)
  *             [--format sarif [--baseline <sarif-file>] [--suppressions <json-file>]]
  *   aim       Inspect an AIM symbology identifier against its payload [--expected GS1_128] [--expected-gs1]
- *   spc       Opt-in SPC axis from a JSON file (laney|ewma|cusum|ppk|imr)
+ *   spc       Opt-in SPC axis from a JSON file (laney|ewma|cusum|ppk|imr|rare|g)
  *   msa       Opt-in measurement-system analysis from a JSON file (attribute|kappa|icc|bland-altman)
  *   approve   Run 6-gate pre-print BarcodeQA approval + optional 13-case stress profile & SVG/PNG
  *   validate  Validate a payload/printer/label/SST combination & integer-dot candidates
@@ -89,6 +89,8 @@ import {
   ewmaChart,
   bernoulliCusum,
   percentilePpk,
+  rareEventInterval,
+  geometricGChart,
   individualsMovingRange,
   attributeAgreement,
   weightedKappa,
@@ -208,7 +210,7 @@ Commands:
   check      --project <dir> [--fail-on-finding] [--json]
              [--format sarif [--baseline <sarif-file>] [--suppressions <json-file>]]
   aim        --payload <str> [--expected GS1_128|CODE128|GS1_DATAMATRIX|...] [--expected-gs1|--expected-non-gs1] [--json]
-  spc        --in <json-file> [--mode laney|ewma|cusum|ppk|imr] [--json]
+  spc        --in <json-file> [--mode laney|ewma|cusum|ppk|imr|rare|g] [--json]
   msa        --in <json-file> [--mode attribute|kappa|icc|bland-altman] [--json]
   approve    --payload <str> [--symbology CODE128|GS1_128|CODE39|ITF14|EAN13|QR|DATAMATRIX|GS1_DATAMATRIX]
              [--printer toshiba-bfv4-gs-203] [--label 70x30] [--sst mes-internal-1d]
@@ -337,7 +339,7 @@ async function main() {
 
   if (cmd === "spc" || cmd === "msa") {
     if (typeof flags.in !== "string" || !flags.in) throw new Error("--in <json-file> is required");
-    const input = JSON.parse(fs.readFileSync(flags.in, "utf8"));
+    const input = parseStrictJson(fs.readFileSync(flags.in, "utf8"), { requireObject: true });
     const mode = typeof flags.mode === "string" ? flags.mode : (cmd === "spc" ? "laney" : "attribute");
     let out;
     if (cmd === "spc") {
@@ -346,9 +348,11 @@ async function main() {
       else if (mode === "cusum") out = bernoulliCusum(input.outcomes, input.options ?? {});
       else if (mode === "ppk") out = percentilePpk(input.values, input.options ?? {});
       else if (mode === "imr") out = individualsMovingRange(input.values, input.options ?? {});
-      else throw new Error("--mode must be laney|ewma|cusum|ppk|imr");
+      else if (mode === "rare") out = rareEventInterval(input);
+      else if (mode === "g") out = geometricGChart(input.outcomes, input.options ?? {});
+      else throw new Error("--mode must be laney|ewma|cusum|ppk|imr|rare|g");
     } else {
-      if (mode === "attribute") out = attributeAgreement(input.records);
+      if (mode === "attribute") out = attributeAgreement(input.records, input.options ?? {});
       else if (mode === "kappa") out = weightedKappa(input.pairs, input.options ?? {});
       else if (mode === "icc") out = intraclassCorrelation(input.matrix);
       else if (mode === "bland-altman") out = blandAltman(input.pairs);
