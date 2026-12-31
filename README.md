@@ -162,6 +162,13 @@ npm run verify
 
 ## 버전별 변경 내역
 
+### 0.9.0에서 달라진 점
+
+- **AIM 식별자 검사 + SARIF 감사 출력:** 스캐너가 전송한 AIM 식별자(`]C1` GS1-128, `]d2` GS1 DataMatrix, `]Q3` GS1 QR, `]C0` 일반 Code 128)를 페이로드 문법·스테이션 기대값과 대조해 "GS1인 줄 알았는데 일반 Code 128" 사고를 경고합니다(`aim` 명령, `inspectAimScanInput`). 21개 정적 통제는 opt-in SARIF 2.1.0으로 출력할 수 있고(`check --format sarif`), baseline의 모든 run을 읽어 사라진 발견을 `absent`로 보고하며, suppression은 사유와 미래 만료일이 필수입니다. 검증 등급 표기법(`등급/조리개/파장`, 예 `2.5/06/660`)은 ISO/IEC 15426 미시험을 명시합니다.
+- **SPC 축:** 기존 anytime-valid LCL("지금 합격인가") 옆에 "공정이 drift 중인가"를 opt-in으로 추가했습니다(`spc` 명령). 큰 부분군의 과산포를 보정하는 Laney p′, EWMA, Bernoulli CUSUM, 비정규 percentile Ppk, 연속 하위점수용 I-MR입니다. 등급 문자에 X-bar/R를 직접 적용하지 않습니다.
+- **측정 시스템 분석:** 스캐너 기종·ZXing·상용 검증기를 평가자로 놓고 판독 성공/실패와 등급 일치도를 분리 측정합니다(`msa` 명령). Attribute Agreement(effectiveness/miss/false-accept), weighted kappa, ICC(2,1), Bland–Altman 편향을 병기합니다. AIAG 기준값은 바코드 표준이 아닌 업계 관행임을 명시합니다.
+- 기본 동작과 기존 출력은 불변입니다. [릴리스 노트](docs/releases/v0.9.0.md)를 참조하세요.
+
 ### 0.8.0에서 달라진 점
 
 - **검증 증거·층화 교정·불량 연관성:** 물리 검증기 기록으로 승격하려면 고유 측정 근거를 제출해야 하며, 동일 층의 교정 쌍만 사용합니다. UNKNOWN과 실패를 구분하고, 독립 실행·이벤트 ID와 선언한 교환가능성 가정이 있는 경우만 실행 내 순열 검정을 수행합니다. [새 입력 계약](docs/calibration-evidence.md)과 [릴리스 노트](docs/releases/v0.8.0.md)를 참조하세요. 소프트웨어 예측은 물리 ISO 인증을 대체하지 않습니다.

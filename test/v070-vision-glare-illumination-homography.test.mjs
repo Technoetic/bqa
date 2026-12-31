@@ -557,7 +557,7 @@ test("Browser bundle parity: built dist/mes-barcode-bqa.mjs exports all v0.7.0 c
   for (const name of expected) {
     assert.ok(mod[name] !== undefined, `dist/mes-barcode-bqa.mjs missing v0.7.0 export: ${name}`);
   }
-  assert.equal(mod.BQA_ENGINE_VERSION, "0.8.0");
+  assert.equal(mod.BQA_ENGINE_VERSION, "0.9.0");
 });
 
 test("REST /bqa/v1/decode opt-in flattenIllumination, maskGlare, and evidenceBlocks flags preserve defaults and surface non-merged blocks", async () => {
@@ -648,7 +648,7 @@ test("REST /bqa/v1/diagnose opt-in v0.7.0 calibrationPairs, verificationEvidence
     });
     assert.equal(resp.status, 200);
     const body = await resp.json();
-    assert.equal(body.version, "0.8.0");
+    assert.equal(body.version, "0.9.0");
     assert.equal(body.panels.length, 10);
     const byId = Object.fromEntries(body.panels.map((p) => [p.id, p]));
     assert.equal(byId.predictor_reliability.status, "ok");

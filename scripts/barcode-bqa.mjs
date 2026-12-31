@@ -5,6 +5,10 @@
  *
  * Subcommands:
  *   check     Audit a Web MES codebase against 21 deterministic barcode controls (B01-B21)
+ *             [--format sarif [--baseline <sarif-file>] [--suppressions <json-file>]]
+ *   aim       Inspect an AIM symbology identifier against its payload [--expected GS1_128] [--expected-gs1]
+ *   spc       Opt-in SPC axis from a JSON file (laney|ewma|cusum|ppk|imr)
+ *   msa       Opt-in measurement-system analysis from a JSON file (attribute|kappa|icc|bland-altman)
  *   approve   Run 6-gate pre-print BarcodeQA approval + optional 13-case stress profile & SVG/PNG
  *   validate  Validate a payload/printer/label/SST combination & integer-dot candidates
  *   tpcl      Create an approved TPCL packet (native or SG)
@@ -80,8 +84,19 @@ import {
   applyAtomicJsonPatch,
   overlayLabelDiagnostics,
   buildReplayCommands,
+  inspectAimScanInput,
+  laneyPChart,
+  ewmaChart,
+  bernoulliCusum,
+  percentilePpk,
+  individualsMovingRange,
+  attributeAgreement,
+  weightedKappa,
+  intraclassCorrelation,
+  blandAltman,
 } from "../lib/core/index.mjs";
 import { auditProject, AUDIT_CONTROLS } from "../lib/audit/controls.mjs";
+import { buildAuditSarifReport } from "../lib/audit/sarif.mjs";
 import { createBqaServer } from "../lib/server/bqa-server.mjs";
 import { renderWorkbenchHtml } from "../lib/demo/render-workbench.mjs";
 
@@ -191,6 +206,10 @@ Usage: barcode-bqa <command> [options]
 
 Commands:
   check      --project <dir> [--fail-on-finding] [--json]
+             [--format sarif [--baseline <sarif-file>] [--suppressions <json-file>]]
+  aim        --payload <str> [--expected GS1_128|CODE128|GS1_DATAMATRIX|...] [--expected-gs1|--expected-non-gs1] [--json]
+  spc        --in <json-file> [--mode laney|ewma|cusum|ppk|imr] [--json]
+  msa        --in <json-file> [--mode attribute|kappa|icc|bland-altman] [--json]
   approve    --payload <str> [--symbology CODE128|GS1_128|CODE39|ITF14|EAN13|QR|DATAMATRIX|GS1_DATAMATRIX]
              [--printer toshiba-bfv4-gs-203] [--label 70x30] [--sst mes-internal-1d]
              [--dots <int>] [--svg-out <new-file>] [--png-out <new-file>] [--stress] [--json]
@@ -260,7 +279,30 @@ async function main() {
       console.error("ERROR: --project <dir> is required.");
       process.exit(1);
     }
+    if (flags.format !== undefined && flags.format !== "sarif") {
+      throw new Error("--format must be sarif when given");
+    }
+    if (flags.format === undefined && (flags.baseline !== undefined || flags.suppressions !== undefined)) {
+      throw new Error("--baseline/--suppressions require --format sarif");
+    }
     const report = auditProject(project);
+    if (flags.format === "sarif") {
+      const readJsonFlag = (key) => {
+        if (flags[key] === undefined) return null;
+        if (typeof flags[key] !== "string") throw new Error("--" + key + " requires a file path");
+        return JSON.parse(fs.readFileSync(flags[key], "utf8"));
+      };
+      const sarif = buildAuditSarifReport(report, {
+        baseline: readJsonFlag("baseline"),
+        suppressions: readJsonFlag("suppressions"),
+        version: BQA_ENGINE_VERSION,
+      });
+      console.log(JSON.stringify(sarif, null, 2));
+      if (flags["fail-on-finding"] && (report.findingsCount > 0 || report.unicodeFindings.length > 0)) {
+        process.exit(2);
+      }
+      return;
+    }
     if (asJson) {
       console.log(JSON.stringify(report, null, 2));
     } else {
@@ -278,6 +320,41 @@ async function main() {
     if (flags["fail-on-finding"] && (report.findingsCount > 0 || report.unicodeFindings.length > 0)) {
       process.exit(2);
     }
+    return;
+  }
+
+  if (cmd === "aim") {
+    if (typeof flags.payload !== "string" || !flags.payload) throw new Error("--payload <str> is required");
+    if (flags["expected-gs1"] && flags["expected-non-gs1"]) throw new Error("--expected-gs1 and --expected-non-gs1 are mutually exclusive");
+    const out = inspectAimScanInput(unescapeControl(flags.payload), {
+      expectedSymbology: typeof flags.expected === "string" ? flags.expected : null,
+      expectedGs1: flags["expected-gs1"] ? true : flags["expected-non-gs1"] ? false : null,
+    });
+    console.log(JSON.stringify(out, null, 2));
+    if (!out.ok) process.exit(2);
+    return;
+  }
+
+  if (cmd === "spc" || cmd === "msa") {
+    if (typeof flags.in !== "string" || !flags.in) throw new Error("--in <json-file> is required");
+    const input = JSON.parse(fs.readFileSync(flags.in, "utf8"));
+    const mode = typeof flags.mode === "string" ? flags.mode : (cmd === "spc" ? "laney" : "attribute");
+    let out;
+    if (cmd === "spc") {
+      if (mode === "laney") out = laneyPChart(input.subgroups, input.options ?? {});
+      else if (mode === "ewma") out = ewmaChart(input.values, input.options ?? {});
+      else if (mode === "cusum") out = bernoulliCusum(input.outcomes, input.options ?? {});
+      else if (mode === "ppk") out = percentilePpk(input.values, input.options ?? {});
+      else if (mode === "imr") out = individualsMovingRange(input.values, input.options ?? {});
+      else throw new Error("--mode must be laney|ewma|cusum|ppk|imr");
+    } else {
+      if (mode === "attribute") out = attributeAgreement(input.records);
+      else if (mode === "kappa") out = weightedKappa(input.pairs, input.options ?? {});
+      else if (mode === "icc") out = intraclassCorrelation(input.matrix);
+      else if (mode === "bland-altman") out = blandAltman(input.pairs);
+      else throw new Error("--mode must be attribute|kappa|icc|bland-altman");
+    }
+    console.log(JSON.stringify(out, null, 2));
     return;
   }
 
