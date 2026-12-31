@@ -1,4 +1,4 @@
-/* mes-barcode-bqa v0.8.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
+/* mes-barcode-bqa v0.9.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
 
 (function (globalScope) {
   "use strict";
@@ -14,7 +14,7 @@
  * - Industrial 600 dpi class: 23.6 dots/mm (600 dpi) / 24.0 dots/mm (609.6 dpi)
  */
 
-const BQA_ENGINE_VERSION = "0.8.0";
+const BQA_ENGINE_VERSION = "0.9.0";
 const GS1_RELEASE_DEFAULT = "26.0";
 
 const PRINTER_PROFILES = Object.freeze({
@@ -18076,6 +18076,588 @@ async function overlayLabelDiagnostics(request = {}, {
   };
 }
 
+// === lib/core/aim-scan.mjs ===
+/**
+ * AIM Symbology Identifier scan-input inspection (opt-in, v0.9.0).
+ *
+ * The AIM table itself lives in gs1.mjs (AIM_IDENTIFIERS). This module adds
+ * the cross-check the table alone cannot make: the identifier a scanner
+ * transmitted versus the payload that followed it, and versus what the MES
+ * expected. The classic accident is a plain Code 128 label read as if it
+ * were GS1-128 (or the reverse), which silently changes how the payload
+ * must be parsed. Inspection never rewrites the payload; it reports.
+ */
+
+const AIM_PREFIX_RE = /^\]([A-Za-z])([0-9A-Za-z])/;
+
+/**
+ * Inspects one framed scanner input.
+ *
+ * options.expectedSymbology: e.g. "GS1_128", "CODE128", "GS1_DATAMATRIX".
+ * options.expectedGs1: true/false when the station requires GS1 grammar.
+ * Returns warnings as stable codes; ok is true only with zero warnings.
+ */
+function inspectAimScanInput(raw, { expectedSymbology = null, expectedGs1 = null } = {}) {
+  if (typeof raw !== "string") {
+    return { ok: false, present: false, prefix: null, symbology: null, gs1: null, payload: null, warnings: ["AIM_NON_STRING_INPUT"] };
+  }
+  const warnings = [];
+  const m = AIM_PREFIX_RE.exec(raw);
+  if (!m) {
+    // No identifier transmitted: GS1-ness is unproven, never assumed.
+    if (expectedGs1 === true) warnings.push("AIM_MISSING_GS1_UNPROVEN");
+    if (expectedSymbology) warnings.push("AIM_MISSING_EXPECTED_SYMBOLOGY");
+    return { ok: warnings.length === 0, present: false, prefix: null, symbology: null, gs1: null, payload: raw, warnings };
+  }
+  const prefix = raw.slice(0, 3);
+  const payload = raw.slice(3);
+  const meta = parseAimIdentifier(prefix);
+  if (!meta) {
+    warnings.push("AIM_UNKNOWN_IDENTIFIER");
+    return { ok: false, present: true, prefix, symbology: null, gs1: null, payload, warnings };
+  }
+  if (expectedSymbology && meta.symbology !== expectedSymbology) {
+    warnings.push("AIM_SYMBOLOGY_MISMATCH");
+  }
+  if (expectedGs1 !== null && meta.gs1 !== expectedGs1) {
+    warnings.push("AIM_GS1_EXPECTATION_MISMATCH");
+  }
+  if (meta.gs1) {
+    // A GS1 identifier followed by a payload that does not parse under the
+    // supported GS1 subset is a mismatch worth surfacing, not swallowing.
+    try {
+      parseGs1ElementString(payload);
+    } catch {
+      warnings.push("AIM_GS1_PAYLOAD_UNPARSEABLE");
+    }
+  } else if (payload.includes("\x1d")) {
+    // 0x1D separators under a non-GS1 identifier: either the label is GS1
+    // with the wrong identifier configured, or data is being corrupted.
+    warnings.push("AIM_NON_GS1_WITH_GS_SEPARATOR");
+  }
+  return {
+    ok: warnings.length === 0,
+    present: true,
+    prefix,
+    symbology: meta.symbology,
+    label: meta.label,
+    gs1: meta.gs1,
+    payload,
+    warnings,
+  };
+}
+
+/**
+ * Formats a verifier grade in the conventional grade/aperture/wavelength
+ * notation (e.g. "2.5/06/660"), with lighting angle appended for DPM
+ * records when present. Unknown components stay "?" — never invented.
+ * The notation describes a caller-supplied record; it is not an
+ * ISO/IEC 15426 conformance claim, and says so in the returned object.
+ */
+function formatVerifierGradeNotation(record) {
+  if (!record || typeof record !== "object") throw new Error("INVALID_VERIFIER_RECORD");
+  const grade = typeof record.overallGrade === "number" && Number.isFinite(record.overallGrade)
+    ? record.overallGrade.toFixed(1)
+    : "?";
+  const aperture = typeof record.apertureMil === "number" && Number.isFinite(record.apertureMil) && record.apertureMil > 0
+    ? String(Math.round(record.apertureMil)).padStart(2, "0")
+    : "?";
+  const wavelength = typeof record.wavelengthNm === "number" && Number.isFinite(record.wavelengthNm) && record.wavelengthNm > 0
+    ? String(Math.round(record.wavelengthNm))
+    : "?";
+  let notation = `${grade}/${aperture}/${wavelength}`;
+  if (record.lightingAngle === 90 || record.lightingAngle === 45) {
+    notation += `/${record.lightingAngle}`;
+  }
+  return {
+    notation,
+    standard: record.standard ?? null,
+    iso15426Tested: false,
+    disclaimer: "Grade notation formats a caller-supplied verifier record. BQA does not test verifiers to ISO/IEC 15426-1/-2 and this is not a certification grade.",
+  };
+}
+
+// === lib/core/spc.mjs ===
+/**
+ * Opt-in SPC axis (v0.9.0): is the process drifting, beside the existing
+ * anytime-valid LCL question "does it pass now?".
+ *
+ * - Laney p' chart: first-read subgroups are large, so binomial limits are
+ *   too narrow and normal variation alarms. Laney's sigma-z overdispersion
+ *   correction widens the limits by the observed between-subgroup spread.
+ * - EWMA and Bernoulli CUSUM: catch small sustained shifts (printhead
+ *   wear) sooner than a Shewhart chart.
+ * - Percentile Ppk: one-sided grade specifications are not normal; the
+ *   percentile method (ISO 22514-2 style) uses empirical quantiles.
+ * - I-MR: for continuous subscores only. Grade letters must never be fed
+ *   to X-bar/R style charts; this module rejects non-numeric input and
+ *   documents the boundary instead of enforcing taste.
+ *
+ * All functions are pure, validate their ranges, and throw on out-of-range
+ * input rather than folding it into a plausible-looking chart.
+ */
+
+function requireFiniteArray(values, name, minLength) {
+  if (!Array.isArray(values) || values.length < minLength) {
+    throw new RangeError(`${name} must be an array of at least ${minLength} numbers`);
+  }
+  for (const v of values) {
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      throw new RangeError(`${name} must contain only finite numbers`);
+    }
+  }
+  return values;
+}
+
+function mean(values) {
+  return values.reduce((a, b) => a + b, 0) / values.length;
+}
+
+function sampleStdev(values) {
+  if (values.length < 2) return 0;
+  const m = mean(values);
+  return Math.sqrt(values.reduce((a, v) => a + (v - m) ** 2, 0) / (values.length - 1));
+}
+
+/** Empirical quantile, linear interpolation (type 7). */
+function empiricalQuantile(values, q) {
+  requireFiniteArray(values, "values", 1);
+  if (!Number.isFinite(q) || q < 0 || q > 1) throw new RangeError("q must be within [0, 1]");
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 1) return sorted[0];
+  const pos = q * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+/**
+ * Laney p' chart over subgroups [{trials, failures}] (or {n, defects}).
+ * baselineCount subgroups establish p-bar and sigma-z; the rest are
+ * monitored against the corrected limits. sigma-z below 1 is floored at 1
+ * so limits never narrow past the binomial chart.
+ */
+function laneyPChart(subgroups, { baselineCount = null, k = 3 } = {}) {
+  if (!Array.isArray(subgroups) || subgroups.length < 2) {
+    throw new RangeError("subgroups must be an array of at least 2 subgroups");
+  }
+  if (!Number.isFinite(k) || k <= 0) throw new RangeError("k must be a positive number");
+  const norm = subgroups.map((s, i) => {
+    const trials = s?.trials ?? s?.n;
+    const failures = s?.failures ?? s?.defects;
+    if (!Number.isInteger(trials) || trials <= 0) throw new RangeError(`subgroups[${i}].trials must be a positive integer`);
+    if (!Number.isInteger(failures) || failures < 0 || failures > trials) {
+      throw new RangeError(`subgroups[${i}].failures must be an integer within [0, trials]`);
+    }
+    return { trials, failures, p: failures / trials };
+  });
+  const base = baselineCount ?? norm.length;
+  if (!Number.isInteger(base) || base < 2 || base > norm.length) {
+    throw new RangeError("baselineCount must be an integer within [2, subgroups.length]");
+  }
+  const baseSlice = norm.slice(0, base);
+  const pBar = baseSlice.reduce((a, s) => a + s.failures, 0) / baseSlice.reduce((a, s) => a + s.trials, 0);
+  const zScores = baseSlice.map((s) => {
+    const se = Math.sqrt((pBar * (1 - pBar)) / s.trials);
+    return se === 0 ? 0 : (s.p - pBar) / se;
+  });
+  const sigmaZRaw = sampleStdev(zScores);
+  const sigmaZ = Math.max(1, sigmaZRaw);
+  const points = norm.map((s, i) => {
+    const se = Math.sqrt((pBar * (1 - pBar)) / s.trials);
+    const ucl = Math.min(1, pBar + k * sigmaZ * se);
+    const lcl = Math.max(0, pBar - k * sigmaZ * se);
+    return { index: i, trials: s.trials, failures: s.failures, p: s.p, ucl, lcl, inBaseline: i < base, alarm: s.p > ucl || s.p < lcl };
+  });
+  return {
+    method: "laney-p-prime",
+    pBar,
+    sigmaZ,
+    sigmaZRaw,
+    overdispersed: sigmaZRaw > 1,
+    baselineCount: base,
+    k,
+    points,
+    alarms: points.filter((pt) => pt.alarm && !pt.inBaseline).map((pt) => pt.index),
+    note: "Laney p' widens binomial limits by observed between-subgroup spread (sigma-z, floored at 1). It judges process stability, not label quality or ISO grade.",
+  };
+}
+
+/**
+ * EWMA chart for a continuous subscore series. mu0/sigma default to the
+ * series mean/stdev (Phase I style); pass them explicitly for Phase II
+ * monitoring against a frozen baseline.
+ */
+function ewmaChart(values, { lambda = 0.2, mu0 = null, sigma = null, k = 3 } = {}) {
+  requireFiniteArray(values, "values", 2);
+  if (!Number.isFinite(lambda) || lambda <= 0 || lambda > 1) throw new RangeError("lambda must be within (0, 1]");
+  if (!Number.isFinite(k) || k <= 0) throw new RangeError("k must be a positive number");
+  const center = mu0 ?? mean(values);
+  const spread = sigma ?? sampleStdev(values);
+  if (!Number.isFinite(center)) throw new RangeError("mu0 must be finite");
+  if (!Number.isFinite(spread) || spread < 0) throw new RangeError("sigma must be a non-negative finite number");
+  let z = center;
+  const points = values.map((x, i) => {
+    z = lambda * x + (1 - lambda) * z;
+    const factor = Math.sqrt((lambda / (2 - lambda)) * (1 - (1 - lambda) ** (2 * (i + 1))));
+    const half = k * spread * factor;
+    return { index: i, x, ewma: z, ucl: center + half, lcl: center - half, alarm: z > center + half || z < center - half };
+  });
+  return {
+    method: "ewma",
+    lambda,
+    mu0: center,
+    sigma: spread,
+    k,
+    points,
+    alarms: points.filter((pt) => pt.alarm).map((pt) => pt.index),
+    note: "EWMA over continuous subscores only; do not chart grade letters. Limits use the exact time-varying EWMA variance factor.",
+  };
+}
+
+/**
+ * Bernoulli CUSUM over pass/fail outcomes (true/1 = failure event by
+ * default; set eventIsFailure=false to count successes). Reference value
+ * from the log-likelihood ratio between p0 (in control) and p1 (shift to
+ * detect). One-sided upward by default; side:"down" mirrors it.
+ */
+function bernoulliCusum(outcomes, { p0, p1, h = 4, side = "up" } = {}) {
+  if (!Array.isArray(outcomes) || outcomes.length < 1) throw new RangeError("outcomes must be a non-empty array");
+  for (const o of outcomes) {
+    if (o !== true && o !== false && o !== 0 && o !== 1) throw new RangeError("outcomes must be boolean or 0/1");
+  }
+  if (!Number.isFinite(p0) || p0 <= 0 || p0 >= 1) throw new RangeError("p0 must be within (0, 1)");
+  if (!Number.isFinite(p1) || p1 <= 0 || p1 >= 1) throw new RangeError("p1 must be within (0, 1)");
+  if (p0 === p1) throw new RangeError("p1 must differ from p0");
+  if (!Number.isFinite(h) || h <= 0) throw new RangeError("h must be a positive number");
+  if (side !== "up" && side !== "down") throw new RangeError('side must be "up" or "down"');
+  if (side === "up" && p1 < p0) throw new RangeError("upward CUSUM requires p1 > p0");
+  if (side === "down" && p1 > p0) throw new RangeError("downward CUSUM requires p1 < p0");
+  const scoreEvent = Math.log(p1 / p0);
+  const scoreNone = Math.log((1 - p1) / (1 - p0));
+  let s = 0;
+  const points = outcomes.map((o, i) => {
+    s = Math.max(0, s + (o === true || o === 1 ? scoreEvent : scoreNone));
+    return { index: i, event: o === true || o === 1, cusum: s, alarm: s >= h };
+  });
+  const firstAlarm = points.find((pt) => pt.alarm)?.index ?? null;
+  return {
+    method: "bernoulli-cusum",
+    p0,
+    p1,
+    h,
+    side,
+    scoreEvent,
+    scoreNone,
+    points,
+    firstAlarmIndex: firstAlarm,
+    note: "Log-likelihood-ratio Bernoulli CUSUM. h is in log-likelihood units; choose p1 as the smallest shift worth detecting, not the observed rate.",
+  };
+}
+
+/**
+ * Percentile Ppk (non-normal capability). Uses the 0.135 / 50 / 99.865
+ * empirical percentiles in place of mu -/+ 3 sigma. One-sided specs are
+ * supported; at least one limit is required.
+ */
+function percentilePpk(values, { lsl = null, usl = null } = {}) {
+  requireFiniteArray(values, "values", 10);
+  if (lsl === null && usl === null) throw new RangeError("at least one of lsl/usl is required");
+  if (lsl !== null && !Number.isFinite(lsl)) throw new RangeError("lsl must be finite");
+  if (usl !== null && !Number.isFinite(usl)) throw new RangeError("usl must be finite");
+  if (lsl !== null && usl !== null && usl <= lsl) throw new RangeError("usl must exceed lsl");
+  const p00135 = empiricalQuantile(values, 0.00135);
+  const median = empiricalQuantile(values, 0.5);
+  const p99865 = empiricalQuantile(values, 0.99865);
+  const lower = lsl === null ? null : (median - lsl) / Math.max(median - p00135, Number.EPSILON);
+  const upper = usl === null ? null : (usl - median) / Math.max(p99865 - median, Number.EPSILON);
+  const ppk = Math.min(...[lower, upper].filter((v) => v !== null));
+  return {
+    method: "percentile-ppk",
+    n: values.length,
+    median,
+    p00135,
+    p99865,
+    lsl,
+    usl,
+    ppl: lower,
+    ppu: upper,
+    ppk,
+    note: "Percentile Ppk replaces mu-/+3sigma with empirical 0.135/50/99.865 percentiles. Tail percentiles from small samples are unstable; n>=100 is advisable before quoting capability.",
+  };
+}
+
+/**
+ * Individuals + moving-range chart for continuous subscores.
+ * sigma-hat = MR-bar / d2 (d2 = 1.128 for span 2).
+ */
+function individualsMovingRange(values, { k = 3 } = {}) {
+  requireFiniteArray(values, "values", 3);
+  if (!Number.isFinite(k) || k <= 0) throw new RangeError("k must be a positive number");
+  const center = mean(values);
+  const movingRanges = [];
+  for (let i = 1; i < values.length; i++) movingRanges.push(Math.abs(values[i] - values[i - 1]));
+  const mrBar = mean(movingRanges);
+  const sigmaHat = mrBar / 1.128;
+  const points = values.map((x, i) => ({
+    index: i,
+    x,
+    movingRange: i === 0 ? null : movingRanges[i - 1],
+    ucl: center + k * sigmaHat,
+    lcl: center - k * sigmaHat,
+    alarm: x > center + k * sigmaHat || x < center - k * sigmaHat,
+  }));
+  return {
+    method: "individuals-moving-range",
+    center,
+    mrBar,
+    sigmaHat,
+    k,
+    points,
+    alarms: points.filter((pt) => pt.alarm).map((pt) => pt.index),
+    note: "I-MR for continuous subscores only. Grade letters are ordinal categories, not measurements; chart the underlying subscore instead.",
+  };
+}
+
+// === lib/core/msa.mjs ===
+/**
+ * Opt-in measurement-system analysis (MSA, v0.9.0).
+ *
+ * Scanners, the embedded ZXing reader and commercial verifiers are treated
+ * as appraisers. Read success/failure (categorical) and grade (ordinal or
+ * continuous) agreement are measured separately, and bias is always
+ * reported beside agreement — a correlation alone cannot show that one
+ * appraiser systematically grades 0.5 higher than another.
+ *
+ * AIAG MSA thresholds (%GRR, effectiveness >= 90%) are automotive industry
+ * practice, not barcode standards; they are named as such wherever used.
+ * Nothing here turns a heuristic grade into an ISO/IEC 15426 grade.
+ */
+
+function requirePairs(pairs, name = "pairs") {
+  if (!Array.isArray(pairs) || pairs.length < 2) throw new RangeError(`${name} must be an array of at least 2 pairs`);
+  return pairs;
+}
+
+/**
+ * Attribute agreement analysis.
+ * records: [{ itemId, appraiser, verdict: boolean, reference?: boolean }]
+ * Multiple records per (item, appraiser) are repeat trials.
+ * verdict true means "read/accept". Reference, when present on any record
+ * for an item, is the known truth for that item.
+ */
+function attributeAgreement(records) {
+  if (!Array.isArray(records) || records.length < 2) throw new RangeError("records must be an array of at least 2 records");
+  const byItem = new Map();
+  for (const [i, r] of records.entries()) {
+    if (!r || typeof r !== "object") throw new RangeError(`records[${i}] must be an object`);
+    if (r.itemId === undefined || r.itemId === null || String(r.itemId) === "") throw new RangeError(`records[${i}].itemId is required`);
+    if (typeof r.appraiser !== "string" || !r.appraiser) throw new RangeError(`records[${i}].appraiser is required`);
+    if (typeof r.verdict !== "boolean") throw new RangeError(`records[${i}].verdict must be boolean`);
+    if (r.reference !== undefined && typeof r.reference !== "boolean") throw new RangeError(`records[${i}].reference must be boolean when present`);
+    const key = String(r.itemId);
+    if (!byItem.has(key)) byItem.set(key, { reference: undefined, byAppraiser: new Map() });
+    const item = byItem.get(key);
+    if (r.reference !== undefined) {
+      if (item.reference !== undefined && item.reference !== r.reference) {
+        throw new RangeError(`conflicting reference values for item ${key}`);
+      }
+      item.reference = r.reference;
+    }
+    if (!item.byAppraiser.has(r.appraiser)) item.byAppraiser.set(r.appraiser, []);
+    item.byAppraiser.get(r.appraiser).push(r.verdict);
+  }
+  const appraisers = [...new Set(records.map((r) => r.appraiser))].sort();
+  const items = [...byItem.entries()];
+
+  const within = {};
+  for (const appraiser of appraisers) {
+    let judged = 0;
+    let consistent = 0;
+    for (const [, item] of items) {
+      const trials = item.byAppraiser.get(appraiser);
+      if (!trials || trials.length < 2) continue;
+      judged++;
+      if (trials.every((v) => v === trials[0])) consistent++;
+    }
+    within[appraiser] = {
+      itemsWithRepeats: judged,
+      consistentItems: consistent,
+      agreement: judged === 0 ? null : consistent / judged,
+    };
+  }
+
+  let betweenJudged = 0;
+  let betweenAgree = 0;
+  for (const [, item] of items) {
+    const verdicts = [];
+    for (const appraiser of appraisers) {
+      const trials = item.byAppraiser.get(appraiser);
+      if (trials?.length) verdicts.push(trials[0]);
+    }
+    if (verdicts.length < 2) continue;
+    betweenJudged++;
+    if (verdicts.every((v) => v === verdicts[0])) betweenAgree++;
+  }
+
+  const vsReference = {};
+  for (const appraiser of appraisers) {
+    let judged = 0;
+    let correct = 0;
+    let misses = 0; // reference accept, appraiser reject (false alarm against good labels)
+    let falseAccepts = 0; // reference reject, appraiser accept (the dangerous direction)
+    for (const [, item] of items) {
+      if (item.reference === undefined) continue;
+      const trials = item.byAppraiser.get(appraiser);
+      if (!trials?.length) continue;
+      judged++;
+      const v = trials[0];
+      if (v === item.reference) correct++;
+      else if (item.reference === true) misses++;
+      else falseAccepts++;
+    }
+    vsReference[appraiser] = judged === 0 ? null : {
+      items: judged,
+      effectiveness: correct / judged,
+      missRate: misses / judged,
+      falseAcceptRate: falseAccepts / judged,
+      misses,
+      falseAccepts,
+    };
+  }
+
+  return {
+    method: "attribute-agreement",
+    items: items.length,
+    appraisers,
+    withinAppraiser: within,
+    betweenAppraisers: {
+      itemsJudged: betweenJudged,
+      agreement: betweenJudged === 0 ? null : betweenAgree / betweenJudged,
+    },
+    vsReference,
+    note: "Effectiveness/miss/false-accept split follows AIAG MSA attribute-agreement practice (industry convention, not a barcode standard). Oversample boundary items (grades near the accept threshold); agreement on easy items proves little.",
+  };
+}
+
+/**
+ * Weighted Cohen's kappa for ordinal grade pairs [[a, b], ...].
+ * weights: "quadratic" (default), "linear", or "none" (plain kappa).
+ * categories defaults to the sorted union of observed values; pass the
+ * full grade scale so unobserved categories still count in the weights.
+ */
+function weightedKappa(pairs, { weights = "quadratic", categories = null } = {}) {
+  requirePairs(pairs);
+  if (!["quadratic", "linear", "none"].includes(weights)) throw new RangeError('weights must be "quadratic", "linear" or "none"');
+  for (const [i, p] of pairs.entries()) {
+    if (!Array.isArray(p) || p.length !== 2) throw new RangeError(`pairs[${i}] must be a [a, b] pair`);
+  }
+  const cats = categories ?? [...new Set(pairs.flat())].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (!Array.isArray(cats) || cats.length < 2) throw new RangeError("categories must contain at least 2 values");
+  const idx = new Map(cats.map((c, i) => [c, i]));
+  const n = cats.length;
+  const observed = Array.from({ length: n }, () => new Array(n).fill(0));
+  for (const [a, b] of pairs) {
+    if (!idx.has(a) || !idx.has(b)) throw new RangeError("pair value outside declared categories");
+    observed[idx.get(a)][idx.get(b)]++;
+  }
+  const total = pairs.length;
+  const rowMarginal = observed.map((row) => row.reduce((x, y) => x + y, 0) / total);
+  const colMarginal = cats.map((_, j) => observed.reduce((x, row) => x + row[j], 0) / total);
+  const weight = (i, j) => {
+    if (weights === "none") return i === j ? 1 : 0;
+    const d = Math.abs(i - j) / (n - 1);
+    return weights === "linear" ? 1 - d : 1 - d * d;
+  };
+  let po = 0;
+  let pe = 0;
+  let exact = 0;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      po += weight(i, j) * (observed[i][j] / total);
+      pe += weight(i, j) * rowMarginal[i] * colMarginal[j];
+      if (i === j) exact += observed[i][j];
+    }
+  }
+  const kappa = pe === 1 ? null : (po - pe) / (1 - pe);
+  return {
+    method: "weighted-kappa",
+    weights,
+    categories: cats,
+    pairs: total,
+    exactAgreement: exact / total,
+    weightedObserved: po,
+    weightedExpected: pe,
+    kappa,
+    note: kappa === null
+      ? "Kappa undefined: expected weighted agreement is 1 (single-category marginals). Report exact agreement instead."
+      : "Quadratic weights penalize a two-grade disagreement four times a one-grade disagreement. Kappa is prevalence-sensitive; report exact agreement and the marginals beside it.",
+  };
+}
+
+/**
+ * ICC(2,1): two-way random effects, absolute agreement, single measurement.
+ * matrix: rows = items, columns = appraisers, complete data required.
+ * Returns variance components so bias between appraisers stays visible.
+ */
+function intraclassCorrelation(matrix) {
+  if (!Array.isArray(matrix) || matrix.length < 2) throw new RangeError("matrix must have at least 2 item rows");
+  const k = Array.isArray(matrix[0]) ? matrix[0].length : 0;
+  if (k < 2) throw new RangeError("matrix must have at least 2 appraiser columns");
+  for (const [i, row] of matrix.entries()) {
+    if (!Array.isArray(row) || row.length !== k) throw new RangeError(`matrix[${i}] must have ${k} columns`);
+    for (const v of row) {
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new RangeError("matrix must contain only finite numbers");
+    }
+  }
+  const n = matrix.length;
+  const grand = matrix.flat().reduce((a, b) => a + b, 0) / (n * k);
+  const rowMeans = matrix.map((row) => row.reduce((a, b) => a + b, 0) / k);
+  const colMeans = Array.from({ length: k }, (_, j) => matrix.reduce((a, row) => a + row[j], 0) / n);
+  const ssRows = k * rowMeans.reduce((a, m) => a + (m - grand) ** 2, 0);
+  const ssCols = n * colMeans.reduce((a, m) => a + (m - grand) ** 2, 0);
+  const ssTotal = matrix.flat().reduce((a, v) => a + (v - grand) ** 2, 0);
+  const ssError = ssTotal - ssRows - ssCols;
+  const msRows = ssRows / (n - 1);
+  const msCols = ssCols / (k - 1);
+  const msError = ssError / ((n - 1) * (k - 1));
+  const denom = msRows + (k - 1) * msError + (k / n) * (msCols - msError);
+  const icc = denom === 0 ? null : (msRows - msError) / denom;
+  return {
+    method: "icc-2-1",
+    items: n,
+    appraisers: k,
+    icc,
+    appraiserMeans: colMeans,
+    meanSquare: { items: msRows, appraisers: msCols, error: msError },
+    note: "ICC(2,1) absolute agreement penalizes systematic appraiser bias, unlike a consistency ICC or correlation. Complete item x appraiser data is required; missing cells are rejected, not imputed.",
+  };
+}
+
+/**
+ * Bland–Altman agreement for continuous grade pairs [[a, b], ...]:
+ * mean bias and 95% limits of agreement (bias +/- 1.96 sd of differences).
+ */
+function blandAltman(pairs) {
+  requirePairs(pairs);
+  const diffs = pairs.map(([a, b], i) => {
+    if (typeof a !== "number" || !Number.isFinite(a) || typeof b !== "number" || !Number.isFinite(b)) {
+      throw new RangeError(`pairs[${i}] must be finite numbers`);
+    }
+    return a - b;
+  });
+  const bias = diffs.reduce((x, y) => x + y, 0) / diffs.length;
+  const sd = Math.sqrt(diffs.reduce((x, d) => x + (d - bias) ** 2, 0) / (diffs.length - 1));
+  return {
+    method: "bland-altman",
+    pairs: pairs.length,
+    bias,
+    sdOfDifferences: sd,
+    limitsOfAgreement: { lower: bias - 1.96 * sd, upper: bias + 1.96 * sd },
+    note: "Bias is appraiser A minus B. Limits of agreement describe where 95% of differences fall; they are not a pass/fail specification unless the process owner declares one.",
+  };
+}
+
 // === lib/browser/mes-plugin.mjs ===
 /**
  * Drop-In Web MES Browser Plugin (`mes-barcode-bqa`).
@@ -18647,7 +19229,7 @@ function installMesBarcodePlugin(config = {}) {
   };
 }
 
-  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, detectGlareMaskLaplacian, mapGlareMaskToCodewordErasures, flattenIllumination2D, rectifyPerspective2D, estimateShift2DPhaseCorrelation, deconvolve1DBid, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, detectPeriodicDipBls, detectPeriodic1Norm, vetSpatialDefectAttribution, auditEnsembleDeviceDrift, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, VERIFICATION_BASIS_LADDER, assessPredictorReliability, classifyVerificationBasis, analyzeFailureCooccurrence, calibrateConformalGradeInterval, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
+  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, detectGlareMaskLaplacian, mapGlareMaskToCodewordErasures, flattenIllumination2D, rectifyPerspective2D, estimateShift2DPhaseCorrelation, deconvolve1DBid, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, detectPeriodicDipBls, detectPeriodic1Norm, vetSpatialDefectAttribution, auditEnsembleDeviceDrift, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, VERIFICATION_BASIS_LADDER, assessPredictorReliability, classifyVerificationBasis, analyzeFailureCooccurrence, calibrateConformalGradeInterval, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, inspectAimScanInput, formatVerifierGradeNotation, empiricalQuantile, laneyPChart, ewmaChart, bernoulliCusum, percentilePpk, individualsMovingRange, attributeAgreement, weightedKappa, intraclassCorrelation, blandAltman, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
   if (typeof globalScope !== "undefined") globalScope.MesBarcodeBqa = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);
