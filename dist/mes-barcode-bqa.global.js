@@ -1,4 +1,4 @@
-/* mes-barcode-bqa v0.11.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
+/* mes-barcode-bqa v0.12.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
 
 (function (globalScope) {
   "use strict";
@@ -14,7 +14,7 @@
  * - Industrial 600 dpi class: 23.6 dots/mm (600 dpi) / 24.0 dots/mm (609.6 dpi)
  */
 
-const BQA_ENGINE_VERSION = "0.11.0";
+const BQA_ENGINE_VERSION = "0.12.0";
 const GS1_RELEASE_DEFAULT = "26.0";
 
 const PRINTER_PROFILES = Object.freeze({
@@ -299,6 +299,29 @@ const ERROR_CODE_AREAS = Object.freeze({
 });
 
 const _diagRawCatalogue = [
+  {
+    code: "printer.export_mismatch",
+    legacyCodes: ["INVALID_LABEL_SVG", "INVALID_LABEL_PNG", "SVG_EXPORT_MISMATCH", "PNG_EXPORT_MISMATCH",
+      "EXPORT_SET_MISMATCH", "EXPORT_DOT_MISMATCH", "PRINTER_DOT_MISMATCH"],
+    kinds: ["error"], paths: ["artifact"], whereDefault: "/artifact",
+    hint: "Re-export the exact approved files and compare dots, margins, pitch and captions.",
+    summary: "The final artifact is malformed, missing, unexpected or different from the digital approval.",
+  },
+  {
+    code: "verifier.reference_mismatch",
+    legacyCodes: ["SOURCE_REFERENCE_MISMATCH","DECODE_MISMATCH"],
+    kinds: ["error"], paths: ["sourceReference"], whereDefault: "/sourceReference",
+    hint: "Check label identity, exact encoded bytes including separators, and symbology against the order.",
+    summary: "The expected order reference or a fresh decoding did not match.",
+  },
+  {
+    code: "verifier.invalid_approval_history",
+    legacyCodes: ["INVALID_APPROVAL_RECORD","APPROVAL_RECORD_CHANGED","INVALID_APPROVAL_LINK",
+      "DUPLICATE_APPROVAL_ID","INVALID_IMPACT_INPUT","INVALID_IMPACT_NOTICE"],
+    kinds: ["error"], paths: ["records"], whereDefault: "/records",
+    hint: "Supply intact, unique, chronological approval records and exact versioned notices.",
+    summary: "The provided archive, versioned notice or replacement link cannot be evaluated.",
+  },
   {
     code: "compat.baseline_mismatch",
     legacyCodes: ["G0_BASELINE_MISMATCH"],
@@ -4498,6 +4521,166 @@ function encode1BitPngDataUrl(bitmap, width, height, opts = {}) {
   return `data:image/png;base64,${b64}`;
 }
 
+// Deliberately accept only the non-interlaced, stored-block grayscale profile
+// emitted above. Never allocate from dimensions or lengths supplied by the file.
+function readLabelPng(bytes, {widthDots: w, heightDots: h, dotsPerMm: pitch}) {
+  function check(ok) {
+    if (!ok) throw new Error("INVALID_LABEL_PNG");
+  }
+  check(bytes instanceof Uint8Array && Number.isSafeInteger(w) && w > 0 &&
+    Number.isSafeInteger(h) && h > 0 && w * h <= 4_000_000 && Number.isFinite(pitch) && pitch > 0);
+  const row = 1 + Math.ceil(w / 8);
+  const size = row * h;
+  const compressed = size + 6 + 5 * Math.ceil(size / 65535);
+  check(bytes.length === 8 + 4 * 12 + 13 + 9 + compressed);
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  check(v.getUint32(0) === 0x89504e47 && v.getUint32(4) === 0x0d0a1a0a);
+  let pos = 8;
+  function read(name, length) {
+    check(v.getUint32(pos) === length &&
+      String.fromCharCode(...bytes.subarray(pos + 4, pos + 8)) === name);
+    const offset = pos + 8;
+    const end = offset + length;
+    check(crc32(bytes.subarray(pos + 4, end)) === v.getUint32(end));
+    pos = end + 4;
+    return offset;
+  }
+  const ihdr = read("IHDR", 13);
+  check(v.getUint32(ihdr) === w && v.getUint32(ihdr + 4) === h &&
+    bytes[ihdr + 8] === 1 && v.getUint32(ihdr + 9) === 0);
+  const phys = read("pHYs", 9);
+  const density = Math.round(pitch * 1000);
+  check(v.getUint32(phys) === density && v.getUint32(phys + 4) === density && bytes[phys + 8] === 1);
+  let p = read("IDAT", compressed);
+  const end = p + compressed;
+  read("IEND", 0);
+  check(pos === bytes.length && v.getUint16(p) === 0x7801);
+  p += 2;
+  const raw = new Uint8Array(size);
+  for (let next = 0; next < size;) {
+    const n = v.getUint16(p + 1, true);
+    check(n > 0 && n <= size - next && p + 5 + n <= end - 4 &&
+      v.getUint16(p + 3, true) === 65535 - n && bytes[p] === Number(next + n === size));
+    raw.set(bytes.subarray(p + 5, p + 5 + n), next);
+    next += n;
+    p += 5 + n;
+  }
+  check(p + 4 === end && adler32(raw) === v.getUint32(p));
+  const bitmap = new Uint8Array(w * h);
+  const padding = (1 << ((8 - w % 8) % 8)) - 1;
+  for (let y = 0; y < h; y++) {
+    const off = row * y;
+    check(raw[off] === 0 && (raw[off + row - 1] & padding) === padding);
+    for (let x = 0; x < w; x++) {
+      bitmap[y * w + x] = (raw[off + 1 + (x >> 3)] & (128 >> (x % 8))) ? 0 : 1;
+    }
+  }
+  return bitmap;
+}
+
+// === lib/core/export-check.mjs ===
+/**
+ * Read the finished bytes, with no access to the encoder's symbol grid.
+ * This is a deliberately small paint interpreter for BarcodeQA's dot SVG
+ * dialect, not a viewer for arbitrary SVG. Nothing is injected into a DOM.
+ */
+
+// A record or a decoder result is not an order reference. This guards
+// accidental self-comparison. The host controls the origin of these fields.
+function isSourceReference(ref) {
+  return Boolean(ref && typeof ref === "object" && !Array.isArray(ref) &&
+    Object.keys(ref).length === 3 && ["labelId","symbology","payloadDigest"].every(k=>Object.hasOwn(ref,k)) &&
+    typeof ref.labelId === "string" && ref.labelId.trim() === ref.labelId &&
+    ref.labelId.length > 0 && ref.labelId.length <= 160 && !/[\x00-\x1f\x7f]/.test(ref.labelId) &&
+    typeof ref.payloadDigest === "string" && /^[0-9a-f]{64}$/.test(ref.payloadDigest) &&
+    ["CODE128","GS1_128","CODE39","EAN13","ITF14","QR","DATAMATRIX","GS1_DATAMATRIX"].includes(ref.symbology));
+}
+
+function matchesSourceReference(ref, {labelId, symbology, payloadDigest}) {
+  return isSourceReference(ref) && (labelId === undefined || labelId === ref.labelId) &&
+    ref.symbology === symbology && ref.payloadDigest === payloadDigest;
+}
+
+function svgCheck(ok) {
+  if (!ok) throw new Error("INVALID_LABEL_SVG");
+}
+
+function readLabelSvg(svg, {widthDots: w, heightDots: h, dotsPerMm: pitch, moduleDots: k}) {
+  svgCheck(typeof svg === "string" && svg.length <= 8_000_000 &&
+    Number.isSafeInteger(w) && w > 0 && Number.isSafeInteger(h) && h > 0 && w*h <= 4_000_000 &&
+    Number.isFinite(pitch) && pitch > 0 && Number.isSafeInteger(k) && k > 0 && k <= 1024);
+  const head = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="(\d+\.\d{4})mm" height="(\d+\.\d{4})mm" viewBox="0 0 (\d+) (\d+)" shape-rendering="crispEdges" style="image-rendering:pixelated;background:#fff"><title>([^<]*)<\/title><rect width="(\d+)" height="(\d+)" fill="#fff"\/><g fill="#000">/.exec(svg);
+  svgCheck(head);
+  const [,mmW,mmH,viewW,viewH,title,bgW,bgH] = head;
+  const total = Number(viewH);
+  svgCheck(+viewW === w && bgW === viewW && bgH === viewH &&
+    mmW === (w / pitch).toFixed(4) && mmH === (total / pitch).toFixed(4) &&
+    (total === h || total === h + Math.max(18, 6*k)));
+  let offset = head[0].length;
+  const pixels = new Uint8Array(w*h);
+  const rect = /<rect x="(\d{1,7})" y="(\d{1,7})" width="(\d{1,7})" height="(\d{1,7})"\/>/y;
+  let painted = 0;
+  while (svg.startsWith("<rect ", offset)) {
+    rect.lastIndex = offset;
+    const part = rect.exec(svg);
+    svgCheck(part);
+    offset = rect.lastIndex;
+    const [,x,y,rw,rh] = part.map(Number);
+    svgCheck(rw && rh && x + rw <= w && y + rh <= h);
+    painted += rw * rh;
+    svgCheck(painted <= pixels.length);
+    for (let row = y; row < y + rh; row++) {
+      const start = row*w + x;
+      pixels.fill(1, start, start + rw);
+    }
+  }
+  svgCheck(painted && svg.startsWith("</g>",offset));
+  offset += 4;
+  let hriText = "";
+  if (total === h) {
+    svgCheck(title === "BQA Approved Barcode" && svg.slice(offset) === "</svg>");
+  } else {
+    const caption = /^<text x="(\d+\.\d)" y="(\d+)" text-anchor="middle" font-family="Consolas,monospace" font-size="(\d+)"(?: textLength="(\d+)" lengthAdjust="spacingAndGlyphs")? fill="#000">([^<]+)<\/text><\/svg>$/.exec(svg.slice(offset));
+    svgCheck(caption && offset + caption[0].length === svg.length && caption[5] === title &&
+      +caption[1] === w/2 && +caption[2] === h + Math.round((total-h) * 0.78) &&
+      +caption[3] === Math.max(11, Math.round(k * 4.5)) &&
+      (caption[4] == null || +caption[4] === Math.max(1,w-2*k)));
+    svgCheck(!/[<>"'\x00-\x1f\x7f-\x9f\ufffe\uffff]|&(?!(?:amp|lt|gt|quot|#39);)/.test(title));
+    const entities = {amp:"&", lt:"<", gt:">", quot:'"', "#39":"'"};
+    hriText = title.replace(/&(amp|lt|gt|quot|#39);/g, (_,key) => entities[key]);
+  }
+  return {bitmap:pixels, hriText};
+}
+
+function labelPngBytes(url) {
+  const prefix = "data:image/png;base64,";
+  if (typeof url !== "string" || url.length > 12_000_000 || !url.startsWith(prefix)) {
+    throw new Error("INVALID_LABEL_PNG");
+  }
+  const encoded = url.slice(prefix.length);
+  try {
+    const raw = atob(encoded);
+    if (btoa(raw) === encoded) return Uint8Array.from(raw, c => c.charCodeAt(0));
+  } catch { /* Malformed Base64 is a refused output. */ }
+  throw new Error("INVALID_LABEL_PNG");
+}
+
+// Any difference, including a single correctable module or a quiet-zone
+// intrusion, is a refusal. The same verified bytes must reach the user.
+function checkLabelExports(artifact) {
+  const {svg, pngDataUrl, bitmap, hriText} = artifact;
+  if (svg !== null) {
+    const output = readLabelSvg(svg, artifact);
+    if (output.hriText !== hriText || output.bitmap.some((dot,i) => dot !== bitmap[i])) {
+      throw new Error("SVG_EXPORT_MISMATCH");
+    }
+  }
+  if (pngDataUrl !== null) {
+    const output = readLabelPng(labelPngBytes(pngDataUrl), artifact);
+    if (output.some((dot,i) => dot !== bitmap[i])) throw new Error("PNG_EXPORT_MISMATCH");
+  }
+}
+
 // === lib/core/approve.mjs ===
 /**
  * 6-Gate Pre-Print Barcode Quality Assurance (BQA) Engine — Full 1D & 2D Edition:
@@ -4511,9 +4694,19 @@ function encode1BitPngDataUrl(bitmap, width, height, opts = {}) {
 
 // Native printer fields (including payload and ECC) must belong to the exact
 // in-memory approval. A JSON lookalike or a copied, edited artifact is stale.
-const issuedArtifacts = new WeakSet();
+const issuedArtifacts = new WeakMap();
 function isIssuedArtifact(artifact) {
   return issuedArtifacts.has(artifact);
+}
+
+// Read evidence captured at issuance, never the caller's editable result fields.
+function getApprovalVerification(result) {
+  const a = result?.artifact;
+  const evidence = issuedArtifacts.get(a);
+  if (result?.approved !== true || !evidence || sha256Sync(a.bitmap) !== a.sha256) {
+    throw new Error("PRINT_APPROVAL_REQUIRED");
+  }
+  return evidence;
 }
 
 function matchesApprovedScan(approval, hit) {
@@ -4789,6 +4982,7 @@ async function validateAndApproveLabel({
   runDegradations = false,
   maxNoReads = null,
   payloadFormat = "auto",
+  sourceReference = null,
 } = {}) {
   const printer = getPrinterProfile(printerProfileId);
   const label = customLabelSpec ?? getLabelSpec(labelSpecId);
@@ -4996,6 +5190,9 @@ async function validateAndApproveLabel({
   const effBarHmm = isLinear ? (barHeightMm ?? Math.max(sst.minBarHmm || 12.7, 12.7)) : 0;
   const barHeightDots = isLinear ? mmToDotsCeil(effBarHmm, printer.dotsPerMm) : 0;
   const expectedBytes = new TextEncoder().encode(encodingPayload);
+  // Capture the order before any asynchronous or application-supplied reader
+  // runs. Otherwise a changed order could be credited to the earlier artwork.
+  const source = sourceReference === null ? null : {...sourceReference};
   const defaultHri = parsedGs1Fields
     ? parsedGs1Fields.map(f => "(" + f.ai + ")" + f.value).join("")
     : payload;
@@ -5033,6 +5230,10 @@ async function validateAndApproveLabel({
       decoders,
     );
     const expectedRawHex = [...expectedBytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const payloadDigest = sha256Sync(expectedBytes);
+    if (source !== null && !matchesSourceReference(source, {
+      symbology:encoded.kind, payloadDigest,
+    })) throw new Error("SOURCE_REFERENCE_MISMATCH");
     const svg = renderSvg
       ? renderPixelExactSvg(approved, {
           symbols: encoded.symbols,
@@ -5089,6 +5290,7 @@ async function validateAndApproveLabel({
         ...(digitalLinkInfo ? { digitalLink: digitalLinkInfo } : {}),
       }),
     };
+    checkLabelExports(result.artifact);
     if (runDegradations || maxNoReads !== null) {
       const stress = await runBarcodeStressSuite(result.artifact);
       result.stressProfile = stress;
@@ -5101,7 +5303,28 @@ async function validateAndApproveLabel({
         return result;
       }
     }
-    issuedArtifacts.add(result.artifact);
+    // Only the mandatory built-ins count here. Additional application decoders
+    // cannot assert a new implementation family by changing their display name.
+    const readers = approved.decodersVerified;
+    const builtIn = readers.slice(0, decoderNames.length);
+    if (!builtIn.length || builtIn.length !== decoderNames.length || readers.at(-1) !== "zxing-cpp-wasm") {
+      throw new Error("DECODE_MISMATCH");
+    }
+    issuedArtifacts.set(result.artifact, Object.freeze({
+      symbology: encoded.kind, payloadDigest, bitmapDigest: approved.sha256,
+      profileVersion: result.profileVersion, sstPresetId: sst.id, gs1Release: sst.gs1Release,
+      engineVersion: BQA_ENGINE_VERSION,
+      readers: Object.freeze([
+        ...builtIn.map(engine => Object.freeze({engine, version: BQA_ENGINE_VERSION, family: "barcodeqa"})),
+        Object.freeze({engine: "zxing-wasm", version: "3.1.9", family: "zxing"}),
+      ]),
+      inputBytes: "matched", readerAgreement: "matched", readerFamilies: "distinct_software",
+      sourceReference: source === null ? "not_provided" : "matched",
+      sourceLabelId: source?.labelId ?? null,
+      svg: svg === null ? "not_requested" : "matched",
+      png: pngDataUrl === null ? "not_requested" : "matched",
+      physicalScan: "unmeasured", isoGrade: "unmeasured", isCertification: false,
+    }));
     return result;
   } catch (err) {
     return {
@@ -5249,6 +5472,199 @@ async function recommendLabelPitch(options={}) {
     reasonCodes:recommendedModuleDots ? [] : candidates.length ?
       [...new Set(candidates.flatMap(c=>c.reasonCodes))] : ["NO_INTEGER_DOT_CANDIDATE_FOR_PRINTER_AND_SST"],
   };
+}
+
+// === lib/core/approval-history.mjs ===
+/**
+ * Portable evidence for a digital approval. Records do not authorize printing.
+ * Keep the source reference and the append-only archive under host control.
+ */
+
+const historyId = value => typeof value === "string" && value.length > 0 &&
+  value.length <= 160 && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+const historyDigest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const historyKinds = new Set(["CODE128","GS1_128","CODE39","ITF14","EAN13","QR","DATAMATRIX","GS1_DATAMATRIX"]);
+const historyTypes = new Set(["engine","encoder","printer","sst","syntax","reader","exporter"]);
+
+function historyRequire(condition, code = "INVALID_APPROVAL_RECORD") {
+  if (!condition) throw new Error(code);
+}
+
+// Key order in a JSON store is immaterial. This checksum detects accidental
+// edits only. It is not a signature, authentication or a substitute for custody.
+function historyCanonical(value) {
+  if (Array.isArray(value)) return "[" + value.map(historyCanonical).join(",") + "]";
+  if (value && typeof value === "object") return "{" + Object.keys(value).sort()
+    .map(k => JSON.stringify(k) + ":" + historyCanonical(value[k])).join(",") + "}";
+  return JSON.stringify(value);
+}
+
+function createApprovalRecord(result, {id, labelId, supersedes = null,
+  includeSvg = result?.artifact?.svg != null, includePng = result?.artifact?.pngDataUrl != null} = {}) {
+  const evidence = getApprovalVerification(result);
+  const a = result.artifact;
+  historyRequire(historyId(id) && historyId(labelId) &&
+    (supersedes === null || (historyId(supersedes) && supersedes !== id)) &&
+    (!evidence.sourceLabelId || evidence.sourceLabelId === labelId) &&
+    typeof includeSvg === "boolean" && typeof includePng === "boolean" &&
+    (!includeSvg || a.svg != null) && (!includePng || a.pngDataUrl != null));
+  const record = {
+    schema: "bqa.approval/1", id, labelId, supersedes,
+    ...evidence,
+    widthDots: a.widthDots, heightDots: a.heightDots, moduleDots: a.moduleDots,
+    dotsPerMm: a.dotsPerMm, code39Mod43: a.code39Mod43, hriDigest: sha256Sync(a.hriText),
+    svgDigest: includeSvg ? sha256Sync(a.svg) : null,
+    pngDigest: includePng ? sha256Sync(labelPngBytes(a.pngDataUrl)) : null,
+  };
+  const sealed = Object.freeze({...record, recordDigest: sha256Sync(historyCanonical(record))});
+  readHistoryRecord(sealed);
+  return sealed;
+}
+
+function readHistoryRecord(record) {
+  historyRequire(record && typeof record === "object" && record.schema === "bqa.approval/1" &&
+    historyId(record.id) && historyId(record.labelId) && historyKinds.has(record.symbology) &&
+    (record.supersedes === null || historyId(record.supersedes) && record.supersedes !== record.id) &&
+    historyId(record.engineVersion) && historyId(record.sstPresetId) && historyId(record.gs1Release) &&
+    historyId(record.profileVersion) && /^[^@]+@[^@]+$/.test(record.profileVersion) &&
+    [record.bitmapDigest,record.payloadDigest,record.hriDigest,record.recordDigest].every(historyDigest) &&
+    [record.svgDigest,record.pngDigest].every(d => d === null || historyDigest(d)) &&
+    [record.widthDots,record.heightDots,record.moduleDots].every(n => Number.isSafeInteger(n) && n > 0) &&
+    record.widthDots * record.heightDots <= 4_000_000 &&
+    Number.isFinite(record.dotsPerMm) && record.dotsPerMm > 0 &&
+    record.inputBytes === "matched" && record.readerAgreement === "matched" && record.isCertification === false &&
+    record.readerFamilies === "distinct_software" && record.physicalScan === "unmeasured" && record.isoGrade === "unmeasured" &&
+    (record.sourceReference === "matched" && record.sourceLabelId === record.labelId ||
+      record.sourceReference === "not_provided" && record.sourceLabelId === null) &&
+    (record.symbology === "CODE39" ? typeof record.code39Mod43 === "boolean" : record.code39Mod43 === null) &&
+    [record.svg,record.png].every(s => s === "matched" || s === "not_requested") &&
+    (record.svgDigest === null || record.svg === "matched") && (record.pngDigest === null || record.png === "matched") &&
+    Array.isArray(record.readers) && record.readers.length ===
+      (["CODE128","GS1_128"].includes(record.symbology) ? 3 : 2) &&
+    record.readers.slice(0,-1).every(r => r?.family === "barcodeqa") &&
+    record.readers.at(-1)?.family === "zxing" && record.readers.at(-1)?.engine === "zxing-wasm" &&
+    new Set(record.readers.map(r => r?.engine)).size === record.readers.length &&
+    record.readers.every(r => r && [r.engine,r.version,r.family].every(historyId)));
+  const {recordDigest, ...data} = record;
+  historyRequire(sha256Sync(historyCanonical(data)) === recordDigest, "APPROVAL_RECORD_CHANGED");
+  historyRequire(record.readers.slice(0,-1).every(r => r.version === record.engineVersion));
+  return record;
+}
+
+function readLocalSymbol(dots, r) {
+  const w = r.widthDots, h = r.heightDots;
+  switch (r.symbology) {
+    case "GS1_128": case "CODE128": return decodeCode128TDistance(dots,w,h,{strictQuietZone:true});
+    case "CODE39": return decodeCode39(dots,w,h,{mod43:r.code39Mod43});
+    case "ITF14": return decodeItf14(dots,w,h);
+    case "EAN13": return decodeEan13(dots,w,h);
+    case "QR": return verifyQrBitmap(dots,w,h);
+    case "GS1_DATAMATRIX": case "DATAMATRIX": return verifyDataMatrixBitmap(dots,w,h);
+  }
+}
+
+// Re-open detached exports. Neither a successful re-read nor a matching file
+// hash on its own suffices. The caller supplies the separate order reference.
+async function verifyLabelFiles(record, {svg, png} = {}, sourceReference) {
+  const r = {...readHistoryRecord(record)};
+  historyRequire(matchesSourceReference(sourceReference, r), "SOURCE_REFERENCE_MISMATCH");
+  historyRequire((r.svgDigest !== null || r.pngDigest !== null) &&
+    (r.svgDigest !== null) === (svg !== undefined) && (r.pngDigest !== null) === (png !== undefined),
+    "EXPORT_SET_MISMATCH");
+  const bitmaps = [];
+  if (svg !== undefined) {
+    const output = readLabelSvg(svg,r);
+    historyRequire(sha256Sync(output.hriText) === r.hriDigest && sha256Sync(svg) === r.svgDigest,
+      "SVG_EXPORT_MISMATCH");
+    bitmaps.push(output.bitmap);
+  }
+  if (png !== undefined) {
+    const bitmap = readLabelPng(png,r);
+    historyRequire(sha256Sync(png) === r.pngDigest,"PNG_EXPORT_MISMATCH");
+    bitmaps.push(bitmap);
+  }
+  for (const bitmap of bitmaps) {
+    historyRequire(sha256Sync(bitmap) === r.bitmapDigest, "EXPORT_DOT_MISMATCH");
+  }
+  // All requested files have the same verified raster. Repeat the mandatory
+  // readers without counting two local implementations as different families.
+  const dots = bitmaps[0];
+  const local = [readLocalSymbol(dots.slice(),r)];
+  if (r.symbology === "CODE128" || r.symbology === "GS1_128") {
+    local.push(decodeCode128Naive(dots.slice(), r.widthDots, r.heightDots));
+  }
+  const offline = await decodeOfflineBarcode({
+    gray: toGray255(dots), width:r.widthDots, height:r.heightDots,
+    code39Mod43:r.code39Mod43 === true, recover:false,
+  });
+  for (const hit of [...local,offline]) {
+    historyRequire(hit && hit.ok !== false && hit.kind === r.symbology &&
+      hit.bytes instanceof Uint8Array && sha256Sync(hit.bytes) === r.payloadDigest, "DECODE_MISMATCH");
+  }
+  return {id:r.id, labelId:r.labelId, verified:true, verifierVersion:BQA_ENGINE_VERSION,
+    svg: svg === undefined ? "not_requested" : "matched",
+    png: png === undefined ? "not_requested" : "matched",
+    sourceReference:"matched", readerFamilies:["barcodeqa","zxing"],
+    physicalScan:"unmeasured", isoGrade:"unmeasured", isCertification:false};
+}
+
+// Structured identities avoid prefix matching and separator collisions.
+// BQA implementations are versioned with the engine. GS1 uses its release.
+function approvalDependencies(record) {
+  const r = readHistoryRecord(record);
+  const [printer, revision] = r.profileVersion.split("@");
+  const deps = [
+    {type:"engine", name:"barcodeqa", version:r.engineVersion},
+    {type:"encoder", name:r.symbology, version:r.engineVersion},
+    {type:"printer", name:printer, version:revision},
+    {type:"sst", name:r.sstPresetId, version:r.engineVersion},
+    ...r.readers.map(reader => ({type:"reader", name:reader.engine, version:reader.version})),
+  ];
+  if (r.symbology.startsWith("GS1_")) deps.push({type:"syntax", name:"gs1", version:r.gs1Release});
+  for (const name of ["svg","png"]) {
+    if (r[name + "Digest"] !== null) deps.push({type:"exporter",name,version:r.engineVersion});
+  }
+  return deps;
+}
+
+/** Evaluate notices against a complete chronological archive, without mutating
+ * it or granting print authority. A replacement never erases an old finding. */
+function traceApprovalImpact({records, notices} = {}) {
+  historyRequire(Array.isArray(records) && Array.isArray(notices) && notices.length, "INVALID_IMPACT_INPUT");
+  const byComponent = new Map(), noticeIds = new Set(), byId = new Map();
+  const key = d => JSON.stringify([d.type,d.name,d.version]);
+  for (const n of notices) {
+    historyRequire(n && historyId(n.id) && !noticeIds.has(n.id) && historyId(n.reason) &&
+      historyTypes.has(n.type) && historyId(n.name) && historyId(n.version) &&
+      !/[*?]/.test(n.name + n.version) &&
+      (n.symbology === undefined || historyKinds.has(n.symbology)) &&
+      Object.keys(n).every(k => ["id","type","name","version","symbology","reason"].includes(k)),
+      "INVALID_IMPACT_NOTICE");
+    noticeIds.add(n.id);
+    const k = key(n);
+    if (!byComponent.has(k)) byComponent.set(k, []);
+    byComponent.get(k).push(n);
+  }
+  const rows = [];
+  for (const record of records) {
+    const dependencies = approvalDependencies(record);
+    historyRequire(!byId.has(record.id), "DUPLICATE_APPROVAL_ID");
+    if (record.supersedes !== null) {
+      const prev = byId.get(record.supersedes);
+      historyRequire(prev && prev.labelId === record.labelId && prev.payloadDigest === record.payloadDigest &&
+        prev.symbology === record.symbology && !prev.row.replacedBy, "INVALID_APPROVAL_LINK");
+      prev.row.replacedBy = record.id;
+    }
+    const hits = dependencies.flatMap(d => byComponent.get(key(d)) ?? [])
+      .filter(n => !n.symbology || n.symbology === record.symbology)
+      .map(n => ({noticeId:n.id,reason:n.reason,type:n.type,name:n.name,version:n.version}));
+    const row = {id:record.id, labelId:record.labelId, supersedes:record.supersedes, replacedBy:null,
+      status:hits.length ? "recheck_required" : "no_match", hits};
+    rows.push(row);
+    byId.set(record.id,{...record,row});
+  }
+  return {checked:rows.length, affected:rows.filter(r=>r.hits.length).length, rows,
+    scope:"supplied_archive_only", printAuthorized:false};
 }
 
 // === lib/core/printers.mjs ===
@@ -5594,6 +6010,66 @@ function buildZplGraphicDotmap({ bitmap, widthDots, heightDots, xDots = 0, yDots
   return lines.join("\n") + "\n";
 }
 
+// Unpack the actual wire nibbles without calling the packer. Validate placement,
+// stripe boundaries and all row padding, including non-byte-aligned symbols.
+function checkPrinterRaster(a, packet, language, copies, pitchMm) {
+  const w = a.widthDots, h = a.heightDots, stride = Math.ceil(w/8);
+  const origin = Math.ceil(a.marginMm * a.dotsPerMm - 1e-9);
+  const check = ok => { if (!ok) throw new Error("PRINTER_DOT_MISMATCH"); };
+  let nextByte = 0;
+  function compare(byte) {
+    const row = Math.floor(nextByte / stride);
+    const col = (nextByte++ % stride) * 8;
+    for (let i=0; i<8; i++) {
+      const expected = col + i < w ? a.bitmap[row*w + col + i] : 0;
+      check(((byte >> (7-i)) & 1) === expected);
+    }
+  }
+  check(typeof packet === "string" && Number.isInteger(copies) && copies >= 1 && copies <= 9999);
+  if (language === "TPCL") {
+    const mediaPitch = pitchMm === undefined ? a.labelHeightMm + 3 : pitchMm;
+    if (!Number.isFinite(mediaPitch) || mediaPitch < a.labelHeightMm || mediaPitch < 5 || mediaPitch > 999) {
+      throw new Error("PRINTER_INVALID_MEDIA_PITCH");
+    }
+    check(a.labelHeightMm >= 5 && a.labelHeightMm <= 999 && a.labelWidthMm >= 5 && a.labelWidthMm <= 999);
+    const fields = /^\x1bHD\n\0\x1bD(\d{4}),(\d{4}),(\d{4})\n\0\x1bC\n\0\x1bSG;(\d{4}),(\d{4}),(\d{4}),(\d{4}),0,([\x30-\x3f]+)\n\0\x1bXS;I,(\d{4}),0002C5200\n\0\x1bWS\n\0$/.exec(packet);
+    check(fields && fields[0].length === packet.length);
+    const [,pitch,width,height,x,y,cols,rows,wire,count] = fields;
+    const at = Math.round(origin * 10 / a.dotsPerMm);
+    check(+pitch === Math.round(mediaPitch*10) &&
+      +width === Math.round(a.labelWidthMm*10) && +height === Math.round(a.labelHeightMm*10) &&
+      +x === at && +y === at && +cols === w && +rows === h && +count === copies &&
+      wire.length === stride*h*2);
+    for (let i=0; i<wire.length; i+=2) compare((wire.charCodeAt(i)-48)*16 + wire.charCodeAt(i+1)-48);
+  } else {
+    check(language === "ZPL" && packet.startsWith("^XA\n"));
+    const stripe = /\^FO(\d+),(\d+)\n\^GFA,(\d+),(\d+),(\d+),([A-F0-9]+)\^FS\n/y;
+    let index = 4;
+    while (packet.startsWith("^FO",index)) {
+      stripe.lastIndex = index;
+      const m = stripe.exec(packet);
+      check(m);
+      const [,x,y,n,bytes,line,wire] = m;
+      check(+x === origin && +y === origin + nextByte/stride && +n === +bytes &&
+        +n <= 99999 && +line === stride && +n % stride === 0 && +n * 2 === wire.length &&
+        nextByte + +n <= h*stride);
+      for (let i=0; i<wire.length; i+=2) compare(Number.parseInt(wire.slice(i,i+2),16));
+      index = stripe.lastIndex;
+    }
+    check(packet.slice(index) === "^PQ" + copies + ",0,1,Y\n^XZ\n");
+  }
+  check(nextByte === stride*h);
+}
+
+function verifyPrinterDotmap(result, packet, {language, copies = 1, pitchMm} = {}) {
+  const a = result?.artifact;
+  if (!result?.approved || !isIssuedArtifact(a) || sha256Sync(a.bitmap) !== a.sha256) {
+    throw new Error("PRINT_APPROVAL_REQUIRED");
+  }
+  checkPrinterRaster(a, packet, language, copies, pitchMm);
+  return {language, bitmap:"matched", placement:"matched", physicalScan:"unmeasured", isCertification:false};
+}
+
 /**
  * Use one approved source for browser, CLI and HTTP printing. Native commands
  * are available for ordinary printable data. GS1 and BWR stay on the exact
@@ -5640,6 +6116,7 @@ function buildApprovedPrinterJob(result, {
     } else {
       out.tpcl = buildTpclGraphicDotmap({...sizing, ...raster, xTenthMm:toTenths(origin), yTenthMm:toTenths(origin)}).packet;
       out.tpclFormat = "SG_DOTMAP";
+      checkPrinterRaster(a, out.tpcl, "TPCL", copies, pitchMm);
     }
   }
   if (emitZpl) {
@@ -5651,6 +6128,7 @@ function buildApprovedPrinterJob(result, {
     } else {
       out.zpl = buildZplGraphicDotmap({...raster, xDots:origin, yDots:origin});
       out.zplFormat = "GF_DOTMAP";
+      checkPrinterRaster(a, out.zpl, "ZPL", copies);
     }
   }
   // The raster contains the symbol and its quiet zone. Label-layout software
@@ -16240,12 +16718,58 @@ function _cbPhysical(rec, grade) {
   } catch { return null; }
 }
 
-function _cbDual(rec) {
+function _cbAgreement(rec) {
   if (rec.readersAgreed !== true || !_cbId(rec.recordId) || !_cbId(rec.labelId) || !Array.isArray(rec.readerResults) || rec.readerResults.length !== 2) return false;
   const [a, b] = rec.readerResults;
   return [a, b].every(x => x && _cbId(x.readerId) && _cbId(x.runId) && x.labelId === rec.labelId && _cbTime(x.recordedAt) &&
-    x.ok === true && typeof x.payloadDigest === "string" && /^[0-9a-f]{64}$/.test(x.payloadDigest)) &&
+    x.ok === true && x.retracted !== true && x.valid !== false && x.predicted !== true &&
+    x.physicalIsPredicted !== true && typeof x.payloadDigest === "string" && /^[0-9a-f]{64}$/.test(x.payloadDigest)) &&
     a.readerId !== b.readerId && a.runId !== b.runId && a.payloadDigest === b.payloadDigest;
+}
+
+// Wrappers, different versions and separate runs of the same implementation
+// cannot supply evidence of a second algorithm. New aliases need review.
+const _cbFamilies = new Map([
+  ["zxing", ["zxing", "zxing-java", "zxing-cpp", "zxing-wasm", "zxing-cpp-wasm",
+    "zxing-cpp-python", "python-zxingcpp", "zxingcpp", "zxing-js"]],
+  ["barcodeqa", ["barcodeqa", "bqa-naive", "naive", "bqa-t-distance", "t-distance",
+    "bqa-code39-verifier", "bqa-itf14-verifier", "bqa-ean13-verifier",
+    "bqa-qr-rs-verifier", "bqa-datamatrix-rs-verifier"]],
+  ["zbar", ["zbar", "pyzbar", "zbar-wasm"]],
+  ["quirc", ["quirc", "quirc-wasm"]],
+  ["libdmtx", ["libdmtx", "pylibdmtx"]],
+].flatMap(([family, engines]) => engines.map(engine => [engine, family])));
+
+function _cbReaderPins(registry) {
+  const pins = new Map();
+  if (!Array.isArray(registry)) return pins;
+  for (const pin of registry) {
+    if (!_cbId(pin?.readerId)) continue;
+    const family = _cbFamilies.get(pin.engine);
+    const valid = family && family === pin.family && _cbId(pin.version) &&
+      /^\d+(?:\.\d+){0,3}(?:[-+][a-zA-Z0-9.+-]+)?$/.test(pin.version);
+    pins.set(pin.readerId, valid && !pins.has(pin.readerId) ? pin : null);
+  }
+  return pins;
+}
+
+function _cbDual(rec, pins, reference, unique) {
+  const result = {agreement: false, independent: false, sourceMatch: "unverified", accepted: false};
+  if (!unique || !_cbAgreement(rec)) return result;
+  const [a,b] = rec.readerResults;
+  result.agreement = true;
+  if (isSourceReference(reference) && reference.labelId === rec.labelId) {
+    result.sourceMatch = a.payloadDigest === reference.payloadDigest &&
+      a.symbology === reference.symbology && b.symbology === reference.symbology ? "matched" : "mismatch";
+  }
+  const matchesPin = r => {
+    const pin = pins.get(r.readerId);
+    return pin && pin.engine === r.engine && pin.version === r.version;
+  };
+  result.independent = Boolean(matchesPin(a) && matchesPin(b) &&
+    pins.get(a.readerId).family !== pins.get(b.readerId).family);
+  result.accepted = result.independent && result.sourceMatch === "matched";
+  return result;
 }
 
 function _cbStratum(query, matchKeys) {
@@ -16409,6 +16933,7 @@ function assessPredictorReliability(stratumQuery = {}, pairedRecords = [], {
  */
 function classifyVerificationBasis(evidenceRecords = [], {
   claimedStatus = null,
+  readerRegistry = [], sourceReference = null,
 } = {}) {
   if (!Array.isArray(evidenceRecords)) throw new Error("INVALID_EVIDENCE_RECORDS");
   if (claimedStatus != null && !Object.hasOwn(_cbClaimMinRank, claimedStatus)) {
@@ -16423,8 +16948,14 @@ function classifyVerificationBasis(evidenceRecords = [], {
   let strongestRank = 0;
   let rejectedProvenance = 0;
   const evidenceIds = new Map(), physicalIds = new Map();
+  const pins = _cbReaderPins(readerRegistry), readerChecks = [], runCounts = new Map();
+  const runKey = r => JSON.stringify([r?.readerId, r?.runId]);
   const physicalKey = r => _cbId(r?.verifierDeviceId) && _cbId(r?.labelId) && _cbTime(r?.recordedAt) ? JSON.stringify([r.verifierDeviceId,r.labelId,new Date(r.recordedAt).toISOString()]) : null;
   for (const r of evidenceRecords) {
+    if (Array.isArray(r?.readerResults)) for (const item of r.readerResults) {
+      const key = runKey(item);
+      runCounts.set(key, (runCounts.get(key) ?? 0) + 1);
+    }
     if (_cbId(r?.recordId)) evidenceIds.set(r.recordId, (evidenceIds.get(r.recordId) ?? 0) + 1);
     const key=physicalKey(r); if (key !== null) physicalIds.set(key,(physicalIds.get(key) ?? 0)+1);
   }
@@ -16460,12 +16991,18 @@ function classifyVerificationBasis(evidenceRecords = [], {
         basis = "unverified";
         otherRecords.push(rec);
       }
-    } else if (
-      (rec.basis === "dual_independent_reader" || rec.type === "dual_reader") &&
-      rec.isCertification !== false && _cbDual(rec) && evidenceIds.get(rec.recordId) === 1
-    ) {
-      basis = "dual_independent_reader";
-      measuredRecords.push(rec);
+    } else if (rec.basis === "dual_independent_reader" || rec.type === "dual_reader") {
+      const unique = evidenceIds.get(rec.recordId) === 1 && Array.isArray(rec.readerResults) &&
+        rec.readerResults.every(r => runCounts.get(runKey(r)) === 1);
+      const check = _cbDual(rec, pins, sourceReference, unique);
+      readerChecks.push({index:i, ...check});
+      if (check.accepted) {
+        basis = "dual_independent_reader";
+        measuredRecords.push(rec);
+      } else {
+        rejectedProvenance++;
+        otherRecords.push(rec);
+      }
     } else if (
       rec.basis === "embedded_wasm_decode" ||
       rec.type === "wasm_decode" ||
@@ -16487,7 +17024,8 @@ function classifyVerificationBasis(evidenceRecords = [], {
   }
 
   const claimedRank = claimedStatus != null ? _cbClaimMinRank[claimedStatus] : null;
-  const weakBasisPromotion = claimedRank != null && claimedRank > strongestRank;
+  const weakBasisPromotion = claimedStatus === "dual_verified"
+    ? !countsByBasis.dual_independent_reader : claimedRank != null && claimedRank > strongestRank;
 
   return {
     algorithm: "verification-evidence-basis-ladder",
@@ -16496,6 +17034,7 @@ function classifyVerificationBasis(evidenceRecords = [], {
     strongestRank,
     claimedStatus,
     weakBasisPromotion,
+    readerChecks,
     countsByBasis,
     measuredCount: measuredRecords.length,
     predictedCount: predictedRecords.length,
@@ -16505,7 +17044,9 @@ function classifyVerificationBasis(evidenceRecords = [], {
     hasPhysicalIsoVerifier: countsByBasis.calibrated_iso_verifier > 0,
     isIsoGrade: false,
     isCertification: false,
-    means: weakBasisPromotion
+    means: weakBasisPromotion && claimedStatus === "dual_verified"
+      ? "No pair of independently registered reader families matched the separate source reference."
+      : weakBasisPromotion
       ? `Claimed status '${claimedStatus}' exceeds the strongest observed evidence basis '${strongestBasis}'; weak proxy promotion blocked.`
       : `Strongest observed evidence basis is '${strongestBasis}' with measured (${measuredRecords.length}) and predicted (${predictedRecords.length}) records kept strictly separate.`,
   };
@@ -18205,7 +18746,9 @@ async function overlayLabelDiagnostics(request = {}, {
     try {
       const evList = Array.isArray(verificationEvidence) ? verificationEvidence : (verificationEvidence.records ?? []);
       const claimedStatus = Array.isArray(verificationEvidence) ? null : (verificationEvidence.claimedStatus ?? null);
-      const basis = classifyVerificationBasis(evList, { claimedStatus });
+      const basis = classifyVerificationBasis(evList, { claimedStatus,
+        readerRegistry: verificationEvidence.readerRegistry,
+        sourceReference: verificationEvidence.sourceReference });
       const leadTags = [];
       if (basis.weakBasisPromotion) {
         leadTags.push("unverified_or_misread");
@@ -19657,8 +20200,10 @@ function installMesBarcodePlugin(config = {}) {
     isApprovedPrintTarget,
     invalidatePrintTarget,
     matchesApprovedScan,
+    createApprovalRecord, verifyLabelFiles, traceApprovalImpact, getApprovalVerification, approvalDependencies,
     readBarcodePhoto,
     buildApprovedPrinterJob,
+    verifyPrinterDotmap,
     printJobForTarget: (el, result, opts) => {
       if (!isApprovedPrintTarget(el, result)) throw new Error("PRINT_TARGET_STALE");
       return buildApprovedPrinterJob(result, opts);
@@ -19683,7 +20228,7 @@ function installMesBarcodePlugin(config = {}) {
   };
 }
 
-  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, detectGlareMaskLaplacian, mapGlareMaskToCodewordErasures, flattenIllumination2D, rectifyPerspective2D, estimateShift2DPhaseCorrelation, deconvolve1DBid, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, detectPeriodicDipBls, detectPeriodic1Norm, vetSpatialDefectAttribution, auditEnsembleDeviceDrift, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, VERIFICATION_BASIS_LADDER, assessPredictorReliability, classifyVerificationBasis, analyzeFailureCooccurrence, calibrateConformalGradeInterval, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, inspectAimScanInput, formatVerifierGradeNotation, empiricalQuantile, laneyPChart, ewmaChart, bernoulliCusum, percentilePpk, rareEventInterval, geometricGChart, individualsMovingRange, attributeAgreement, weightedKappa, intraclassCorrelation, blandAltman, compareFixedStrata, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
+  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, readLabelPng, isSourceReference, matchesSourceReference, readLabelSvg, labelPngBytes, checkLabelExports, isIssuedArtifact, getApprovalVerification, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, createApprovalRecord, verifyLabelFiles, approvalDependencies, traceApprovalImpact, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, verifyPrinterDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, detectGlareMaskLaplacian, mapGlareMaskToCodewordErasures, flattenIllumination2D, rectifyPerspective2D, estimateShift2DPhaseCorrelation, deconvolve1DBid, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, detectPeriodicDipBls, detectPeriodic1Norm, vetSpatialDefectAttribution, auditEnsembleDeviceDrift, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, VERIFICATION_BASIS_LADDER, assessPredictorReliability, classifyVerificationBasis, analyzeFailureCooccurrence, calibrateConformalGradeInterval, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, inspectAimScanInput, formatVerifierGradeNotation, empiricalQuantile, laneyPChart, ewmaChart, bernoulliCusum, percentilePpk, rareEventInterval, geometricGChart, individualsMovingRange, attributeAgreement, weightedKappa, intraclassCorrelation, blandAltman, compareFixedStrata, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
   if (typeof globalScope !== "undefined") globalScope.MesBarcodeBqa = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);

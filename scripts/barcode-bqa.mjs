@@ -43,6 +43,7 @@ import {
   validIntegerDotCandidates,
   code128Capacity,
   validateAndApproveLabel, recommendLabelPitch,
+  createApprovalRecord, getApprovalVerification, verifyLabelFiles, traceApprovalImpact,
   buildApprovedPrinterJob,
   getPrinterProfile,
   getLabelSpec,
@@ -139,7 +140,7 @@ function paethPredictor(a, b, c) {
 }
 
 // Minimal CLI-side 1-bit grayscale PNG reader for `artwork --png`.
-// (The core library only ships the 1-bit PNG encoder.)
+// The approval reader supports a stricter, stored-block-only PNG dialect.
 function decode1BitPng(buffer) {
   const sig = [137, 80, 78, 71, 13, 10, 26, 10];
   if (buffer.length < 8 || !sig.every((b, i) => buffer[i] === b)) throw new Error("INVALID_PNG_SIGNATURE");
@@ -207,6 +208,8 @@ function printHelp() {
 Usage: barcode-bqa <command> [options]
 
 Commands:
+  verify-export --record <file> --reference <file> [--svg <file>] [--png <file>] [--json]
+  impact     --in <records-and-notices.json> [--json]
   check      --project <dir> [--fail-on-finding] [--json]
              [--format sarif [--baseline <sarif-file>] [--suppressions <json-file>]]
   aim        --payload <str> [--expected GS1_128|CODE128|GS1_DATAMATRIX|...] [--expected-gs1|--expected-non-gs1] [--json]
@@ -215,6 +218,7 @@ Commands:
   approve    --payload <str> [--symbology CODE128|GS1_128|CODE39|ITF14|EAN13|QR|DATAMATRIX|GS1_DATAMATRIX]
              [--printer toshiba-bfv4-gs-203] [--label 70x30] [--sst mes-internal-1d]
              [--dots <int>] [--svg-out <new-file>] [--png-out <new-file>] [--stress] [--json]
+             [--reference <file>] [--verification] [--record-out <new-file> --id <id> --label-id <id> [--supersedes <id>]]
   plan       --payload <str> [--symbology ...] [--printer ...] [--label ...] [--max-no-reads 0..13]
   validate   --payload <str> [--printer ...] [--label ...] [--sst ...] [--dots <num>] [--json]
   tpcl       --payload <str> [--dots 3] [--pitch 33] [--width 70] [--height 30] [--json]
@@ -228,6 +232,7 @@ Commands:
   periodic   --in <json-file> [--mode all|gls|bls|sbls|l1|burst|fleet|recurrence|drift|cooccur] [--alpha 0.05]
              [--poisson] [--dip-direction auto|high|low|up|down] [--ramp-edge] [--min-period <num>] [--max-period <num>] [--json]
   calibrate  --in <json-file> [--alpha 0.1] [--predicted-grade <0..4>] [--claimed-status <status>] [--json]
+             [--registry <reader-pins.json> --reference <source-reference.json>]
   artwork    --png <1bit-png> | --payload <str> [--symbology ...] [--dots <int>] [--iso2024] [--robust-reflectance] [--qualify] [--json]
   breakdown  --payload <str> [--symbology DATAMATRIX] [--dots <int>] [--frames 12] [--seed 42]
              [--axis name1,name2] [--target 0.9] [--json]
@@ -255,6 +260,35 @@ async function main() {
 
   if (cmd === "help" || cmd === "--help" || cmd === "-h") {
     printHelp();
+    return;
+  }
+
+  function inputFile(name) {
+    const file = flags[name];
+    if (typeof file !== "string" || !file.trim()) throw new Error("Expected --" + name + " <file>");
+    return path.resolve(file);
+  }
+  function readDocument(name) {
+    return parseStrictJson(fs.readFileSync(inputFile(name),"utf8"), {requireObject:true});
+  }
+
+  if (cmd === "verify-export") {
+    const record = readDocument("record");
+    const reference = readDocument("reference");
+    const files = {};
+    if ("svg" in flags) {
+      const bytes = fs.readFileSync(inputFile("svg"));
+      files.svg = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
+    }
+    if ("png" in flags) files.png = fs.readFileSync(inputFile("png"));
+    const report = await verifyLabelFiles(record,files,reference);
+    console.log(JSON.stringify(report,null,2));
+    return;
+  }
+  if (cmd === "impact") {
+    const report = traceApprovalImpact(readDocument("in"));
+    console.log(JSON.stringify(report,null,2));
+    if (report.affected) process.exitCode = 2;
     return;
   }
 
@@ -405,6 +439,7 @@ async function main() {
       runDegradations: cmd === "degrade" || Boolean(flags.stress),
       maxNoReads: number("max-no-reads",null),
       payloadFormat: flags["payload-format"] ?? "auto",
+      sourceReference: "reference" in flags ? readDocument("reference") : null,
     };
     if (cmd==="plan") {
       const plan=await recommendLabelPitch(request);
@@ -441,18 +476,32 @@ async function main() {
     }
     if (cmd === "approve") {
       const outputs = [];
+      const recordPath = "record-out" in flags ? inputFile("record-out") : null;
+      if (!recordPath && ("supersedes" in flags || "id" in flags || "label-id" in flags)) {
+        throw new Error("Approval IDs require --record-out");
+      }
       if (flags["svg-out"]) outputs.push([path.resolve(flags["svg-out"]),res.artifact.svg]);
       if (flags["png-out"]) outputs.push([path.resolve(flags["png-out"]),Buffer.from(res.artifact.pngDataUrl.split(",")[1],"base64")]);
-      if (outputs.length > 1 && outputs[0][0] === outputs[1][0]) throw new Error("Use different output paths");
-      for (const [name] of outputs) {
-        if (!flags.force && fs.existsSync(name)) throw new Error("Output file already exists " + name);
+      if (recordPath) {
+        const record = createApprovalRecord(res,{id:flags.id,labelId:flags["label-id"],
+          supersedes:flags.supersedes,includeSvg:Boolean(flags["svg-out"]),includePng:Boolean(flags["png-out"])});
+        outputs.push([recordPath,JSON.stringify(record,null,2)+"\n"]);
       }
-      for (const [name,data] of outputs) fs.writeFileSync(name,data,{flag:flags.force?"w":"wx"});
+      const names = outputs.map(([name])=>name);
+      if ("reference" in flags) names.push(inputFile("reference"));
+      if (new Set(names.map(n=>process.platform==="win32"?n.toLowerCase():n)).size !== names.length) {
+        throw new Error("Use different output paths");
+      }
+      for (const [name] of outputs) {
+        if ((!flags.force || name === recordPath) && fs.existsSync(name)) throw new Error("Output file already exists " + name);
+      }
+      for (const [name,data] of outputs) fs.writeFileSync(name,data,{flag:flags.force && name !== recordPath?"w":"wx"});
     }
     const {stressProfile,artifact,...meta} = res;
     console.log(JSON.stringify({
       ...meta, artifact:{...artifact,bitmap:undefined,
         svg:flags["include-svg"] ? artifact.svg : "[SVG " + Buffer.byteLength(artifact.svg??"") + " bytes]"},
+      ...(flags.verification ? {verification:getApprovalVerification(res)} : {}),
       ...(stressProfile?{stress:stressProfile}:{}),
     }, null, 2));
     return;
@@ -705,7 +754,9 @@ async function main() {
     const evRecords = Array.isArray(doc.evidenceRecords) ? doc.evidenceRecords : (Array.isArray(doc.evidence) ? doc.evidence : null);
     if (evRecords) {
       const claimedStatus = typeof flags["claimed-status"] === "string" ? flags["claimed-status"] : (doc.claimedStatus ?? null);
-      out.verificationBasis = classifyVerificationBasis(evRecords, { claimedStatus });
+      out.verificationBasis = classifyVerificationBasis(evRecords, { claimedStatus,
+        readerRegistry: "registry" in flags ? readDocument("registry").readers : [],
+        sourceReference: "reference" in flags ? readDocument("reference") : null });
     }
     if (!pairs && !evRecords) {
       throw new BqaError("input.invalid_option", "calibrate JSON requires calibrationPairs (or pairs) and/or evidenceRecords (or evidence).", { where: "/" });

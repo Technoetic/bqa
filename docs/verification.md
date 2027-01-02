@@ -14,12 +14,15 @@ Run `npm run verify` from a clean checkout using Node.js 22.16 or later. No pack
 | `node scripts/bench-breakdown.mjs --check` | Representative breakdown-threshold axes (13 axes, 162 frames, 3 frames/point): 90% read-rate thresholds and 0 misreads. Full 14-axis grid is available locally via `barcode-bqa breakdown`. |
 | `node scripts/barcode-bqa.mjs demo --out workbench.html` | Offline browser checks for approval, pitch selection, photo matching, scanner input and confidence bounds. |
 
-To independently parse the generated files, run the following in an isolated directory or with a new output directory. The optional Python checker was exercised with Pillow 12.3.0 and zxing-cpp 3.2.2. It uses the native Python binding and a separate PNG reader. The embedded WASM reader and that binding share the ZXing-C++ codebase. They provide separate execution paths but no independent algorithmic diversity. Each format also has its own in-project verifier.
+For the additional CI check, use an isolated CPython 3.12 environment on Windows AMD64 or Linux x86_64. These three pinned packages are confined to verification. The deployed CLI and browser still run offline without Python. Use a new output directory.
 
 ```sh
+python -m pip install --only-binary=:all: --require-hashes --no-deps -r scripts/verification-requirements.txt
 node scripts/verify-labels.mjs --out bqa-corpus
-python -B scripts/verify-images.py bqa-corpus
+python -I -B scripts/verify-images.py bqa-corpus
 ```
+
+The Python checker first verifies the manifest and all export hashes against the pre-change [v0.11.0 baseline](https://github.com/Technoetic/bqa/tree/809e90386f6fbe9ae26061279b08656e4df9864e). A deliberate change of expected outputs requires review of both pins. Only this synthetic corpus enters resvg. At 8 dots/mm, compare every symbol and quiet-zone pixel with Pillow's 1-bit PNG pixels. The separate caption below the symbol is outside the pixel comparison. Native ZXing-C++ and the embedded WASM reader are two execution paths in one reader family. The in-project verifier is the other family. See [detached file verification](independent-verification.md) for the separate order contract, mutation tests and impact analysis.
 
 The Python check validates all 296 XML documents, one 1-bit PNG per approval, bitmap hashes and one matching barcode per image. It computes Code 39 Mod43 separately for the 21 cases with a transmitted check character. The other 21 Code 39 cases have no check character. Eight 2-dot EAN-13 requests fall below the configured physical minimum, three GS1-128 requests exceed usable space and four unsupported non-ASCII Data Matrix requests are rejected. Rejected requests must leave no printable files.
 

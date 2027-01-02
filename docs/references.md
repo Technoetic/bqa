@@ -160,3 +160,8 @@ This bibliography lists the project's background references. [Verification](veri
 126. **Kapur et al. (2026), Detecting microplate batch effects during closed-loop experiments in AI self-driving laboratories** — https://arxiv.org/abs/2612.29045 — Batch effect and preprocessing evaluation design; fixed comparable strata and raw outcomes retained, no biological data or algorithms imported.
 127. **Han et al. (2026), Benchmark accuracy conceals visual and textual vulnerabilities in vision-language models for pathology** — https://arxiv.org/abs/2612.36374 — Separate correctness and robustness evidence; methodology only, not barcode performance.
 128. **statsmodels contingency tables** — https://github.com/statsmodels/statsmodels/blob/main/statsmodels/stats/contingency_tables.py — Reference for stratified and matched binary comparisons; no runtime dependency.
+
+## v0.12.0 · Verification and revision history
+
+129. **OpenAI Math, history of corrections and withdrawals** — https://github.com/openai/math/blob/a2bbc6fd79ca59f967fa6599169d1e688ca75185/history.md#october-7-2026 — The October record identifies downstream results affected by an earlier error and retains earlier editions. BarcodeQA tracks exact component revisions and preserves superseded decisions.
+130. **Andrew V. Sutherland, MIT, independent verification files for the arithmetic tensor curve** — https://math.mit.edu/~drew/arithmetic-tensor-curve/ — In the 2027-01-01 update, independent checks used separately built reference challenges and multiple checkers. BarcodeQA compares files against a separate source and counts reader families conservatively. Only the verification method informs this work. No mathematical proof, code or certification claim is transferred.
