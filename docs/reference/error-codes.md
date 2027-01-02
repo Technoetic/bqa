@@ -14,7 +14,7 @@ A finding carries one of five closed kinds:
 | `warning` | Valid execution with an operational or test-hook disclosure (e.g., active `BQA_TEST_FAULT`). |
 | `info` | Method provenance (e.g., which vision fallback tier rescued a decode); reported in `findings`, never in `warnings`. |
 
-Total catalogued codes: **38**.
+Total catalogued codes: **41**.
 
 ## Compatibility gate (`compat`)
 
@@ -56,7 +56,9 @@ Total catalogued codes: **38**.
 
 | code | kind | paths | legacy error(s) | summary |
 | --- | --- | --- | --- | --- |
+| `verifier.invalid_approval_history` | error | records | `INVALID_APPROVAL_RECORD`, `APPROVAL_RECORD_CHANGED`, `INVALID_APPROVAL_LINK`, `DUPLICATE_APPROVAL_ID`, `INVALID_IMPACT_INPUT`, `INVALID_IMPACT_NOTICE` | The provided archive, versioned notice or replacement link cannot be evaluated. |
 | `verifier.invalid_record` | error, warning | verifier, rest, api | `SYNTHETIC_DECODE_CANNOT_BE_ISO_GRADE`, `PREDICTED_GRADE_CANNOT_BE_VERIFIER_RECORD`, `RAW_IMAGE_DATA_FORBIDDEN`, `COMPOSITE_LINKAGE_WITHOUT_LINKED_CODE` | ISO verifier record failed schema, calibration-separation, or composite-linkage checks. |
+| `verifier.reference_mismatch` | error | sourceReference | `SOURCE_REFERENCE_MISMATCH`, `DECODE_MISMATCH` | The expected order reference or a fresh decoding did not match. |
 
 ## JSON parsing (`json`)
 
@@ -85,6 +87,7 @@ Total catalogued codes: **38**.
 
 | code | kind | paths | legacy error(s) | summary |
 | --- | --- | --- | --- | --- |
+| `printer.export_mismatch` | error | artifact | `INVALID_LABEL_SVG`, `INVALID_LABEL_PNG`, `SVG_EXPORT_MISMATCH`, `PNG_EXPORT_MISMATCH`, `EXPORT_SET_MISMATCH`, `EXPORT_DOT_MISMATCH`, `PRINTER_DOT_MISMATCH` | The final artifact is malformed, missing, unexpected or different from the digital approval. |
 | `printer.invalid_job` | error | cli, rest, api | `PRINTER_INVALID_ARTIFACT`, `PRINTER_INVALID_COPIES`, `PRINTER_INVALID_PITCH` | Printer packet generation rejected a stale, forged, or misconfigured approval artifact. |
 
 ## Printer, label & SST profiles (`profile`)

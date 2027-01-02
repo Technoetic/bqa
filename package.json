@@ -1,7 +1,7 @@
 {
   "name": "mes-barcode-bqa",
-  "version": "0.11.0",
-  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 data and integer-dot labels, compares photos offline with embedded ZXing-C++, runs 13 degradation tests, prepares TPCL/ZPL jobs, tracks first attempts and audits 21 MES controls. v0.11.0 strengthens statistical readiness, matched controls and fixed-mix comparison evidence. Default approval unchanged.",
+  "version": "0.12.0",
+  "description": "MES barcode quality and recognition for eight formats. Cross-checks GS1 and final SVG/PNG dots, re-reads saved labels offline, traces affected approvals, prepares TPCL/ZPL jobs, runs 13 stress tests and audits 21 MES controls.",
   "type": "module",
   "license": "MIT",
   "engines": {

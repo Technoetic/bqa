@@ -29,6 +29,8 @@
     "v0110-matched-controls.test.mjs",
     "v0110-statistical-readiness.test.mjs",
     "v0110-stratified-comparison.test.mjs",
+    "v0120-independent-exports.test.mjs",
+    "v0120-approval-history.test.mjs",
     "v040-cascade-trace-and-fault-hooks.test.mjs",
     "v040-diagnostics-and-strict-json.test.mjs",
     "v040-explain-schema-patch.test.mjs",

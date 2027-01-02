@@ -18,6 +18,17 @@ MES에서 **라벨을 인쇄하기 전에 원문과 바코드가 일치하는지
 
 [오프라인으로 사용하기](#오프라인으로-사용하기) · [빠른 작업 찾기](#빠른-작업-찾기) · [구조와 추적 흐름](#구조와-추적-흐름) · [명령줄](#명령줄) · [지원 범위](#지원-범위) · [반복 가능한 시험](#반복-가능한-시험) · [버전별 변경 내역](#버전별-변경-내역) · [프로젝트 자료](#프로젝트-자료)
 
+## 저장한 파일까지 검증하기
+
+인쇄 전 SVG와 PNG를 다시 읽어 여백을 포함한 모든 도트를 승인 원본과 비교합니다. 출력 파일을 보관할 때는 주문 시스템에 있는 원문과 대조한 기록도 남길 수 있습니다. 나중에 특정 출력기 버전에서 문제가 발견되면 그 버전으로 만든 라벨을 찾아 재검사할 수 있습니다.
+
+```sh
+node scripts/barcode-bqa.mjs approve --symbology CODE128 --payload ABC --reference examples/label-reference.json --svg-out label.svg --png-out label.png --record-out approval.json --id run-01 --label-id label-01 --verification
+node scripts/barcode-bqa.mjs verify-export --record approval.json --reference examples/label-reference.json --svg label.svg --png label.png
+```
+
+[저장 파일 검증과 결함 영향 조회](docs/independent-verification.md)에서 원문 기준값을 만드는 방법과 재검사 예제를 확인할 수 있습니다. 실제 용지의 판독률과 ISO 등급은 별도 측정이 필요합니다.
+
 ## 오프라인으로 사용하기
 
 저장소 루트에서 아래 명령으로 오프라인 HTML 워크벤치를 생성하거나, 위 그림과 같은 도트 비교·승인을 바로 실행할 수 있습니다. `bqa-workbench.html` 파일 하나에 한국어 화면과 판독기가 모두 들어 있습니다.
@@ -161,6 +172,13 @@ npm run verify
 - **GS1 문법 대조** ([공식 엔진 대조 시험](docs/verification.md#gs1-syntax-cross-check-offline)): 합성 입력 30건으로 검사합니다. GS1의 필수 AI 조합과 MES 업무별 필수 AI를 나눠 기록하며, 공식 엔진은 제품에 포함하지 않습니다.
 
 ## 버전별 변경 내역
+
+### 0.12.0에서 달라진 점
+
+- SVG·PNG 파일과 TPCL·ZPL 도트맵을 다시 읽어 승인 도트와 비교합니다. 기존 인쇄 절차에 별도 조작이 추가되지 않습니다.
+- `verify-export`로 저장한 파일과 주문 원문을 대조합니다. `impact`로 특정 구성 요소와 버전에 해당하는 승인 이력을 찾습니다.
+- 판독기 이름만 다른 경우를 구분합니다. 외부 판독 기록의 독립성을 판정하려면 엔진 계열과 버전을 등록하고 별도의 원문 기준값을 제공해야 합니다.
+- [검증 절차](docs/independent-verification.md) · [릴리스 노트](docs/releases/v0.12.0.md)
 
 ### 0.11.0에서 달라진 점
 

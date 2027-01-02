@@ -7,6 +7,13 @@ description: Design and test MES 1D and 2D labels, GS1 strings, dot-pitch select
 
 Use the directory containing `package.json` and `scripts/barcode-bqa.mjs` as `<plugin-root>`. Keep the user's project separate. Run Node.js 22.16+ locally. Use synthetic identifiers for reproductions.
 
+## Verify a saved label or investigate a defect
+
+- Obtain the original order reference separately. Keep payloads local. Never derive the expected digest from the artifact under review.
+- Use `approve --reference FILE --verification --record-out FILE --id RUN --label-id LABEL` with the requested export paths. Use `verify-export` to re-open exactly those files.
+- Use `impact --in FILE` for exact component versions. Preserve previously affected records and link a new approval with `--supersedes`. Exit 2 requires rechecking. Report the scope of the supplied archive.
+- Check the trusted reader registry and order before calling reader agreement independent. Software checks cannot establish a physical print grade. See [verification guide](../../docs/independent-verification.md).
+
 ## Investigate a missed scan
 
 1. Separate a missing device read indication from missing characters, a rejected payload and an uncommitted MES transaction. Ask for the actual printer head density, stock and scanner configuration only when the workspace provides no evidence.

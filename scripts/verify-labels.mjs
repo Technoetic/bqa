@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Reproduce the fixed 311-request compatibility corpus. All identifiers are synthetic.
 import assert from "node:assert/strict";
-import {mkdirSync,writeFileSync} from "node:fs";
+import {mkdirSync,writeFileSync,readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {inflateSync,crc32} from "node:zlib";
-import {validateAndApproveLabel,computeGs1Mod10,computeCode39Mod43,runVisionCascade} from "../lib/core/index.mjs";
+import {validateAndApproveLabel,computeGs1Mod10,computeCode39Mod43,runVisionCascade,
+  createApprovalRecord,verifyLabelFiles,buildApprovedPrinterJob,verifyPrinterDotmap} from "../lib/core/index.mjs";
 
 const args=process.argv.slice(2);
 if (args.length && (args.length!==2 || args[0]!=="--out")) throw new Error("Expected --out <new directory>");
@@ -42,6 +44,7 @@ function unpack(png,a) {
 }
 
 const list=[];
+let filesVerified=0, printerJobsVerified=0;
 const gtin=x=>x+computeGs1Mod10(x);
 async function test(kind,value,opts={},name="") {
   const result=await validateAndApproveLabel({
@@ -78,6 +81,21 @@ async function test(kind,value,opts={},name="") {
   if (out) {
     writeFileSync(join(out,id+".png"),png);
     writeFileSync(join(out,id+".svg"),a.svg);
+    // Compute expectations from the fixture input, never from a reader or
+    // the approval. Exercise the same serialized contract an archive uses.
+    const reference={labelId:id,symbology:kind,payloadDigest:createHash("sha256").update(value,"utf8").digest("hex")};
+    const record=JSON.parse(JSON.stringify(createApprovalRecord(result,{id:"check-"+id,labelId:id})));
+    const detached=await verifyLabelFiles(record,{
+      svg:readFileSync(join(out,id+".svg"),"utf8"),png:readFileSync(join(out,id+".png")),
+    },reference);
+    assert.equal(detached.verified,true,id);
+    filesVerified++;
+    const packet=buildApprovedPrinterJob(result,{emitTpcl:true,emitZpl:true,forceDotmap:true});
+    for (const language of ["TPCL","ZPL"]) {
+      const report=verifyPrinterDotmap(result,packet[language.toLowerCase()],{language});
+      assert.equal(report.bitmap,"matched",id);
+      printerJobsVerified++;
+    }
   }
 }
 for(const d of [2,3,4]){
@@ -113,5 +131,10 @@ for(const e of ['L','M','Q','H']){
 const count=list.filter(r=>r.approved).length;
 assert.equal(list.length,311);
 assert.equal(count,296);
-if (out) writeFileSync(join(out,"all.json"),JSON.stringify(list));
-console.log(JSON.stringify({inputs:list.length,approved:count,matched:count,rejected:list.length-count}));
+if (out) {
+  assert.equal(filesVerified,count);
+  assert.equal(printerJobsVerified,2*count);
+  writeFileSync(join(out,"all.json"),JSON.stringify(list));
+}
+console.log(JSON.stringify({inputs:list.length,approved:count,matched:count,rejected:list.length-count,
+  ...(out ? {verifiedFilePairs:filesVerified,verifiedPrinterJobs:printerJobsVerified} : {})}));

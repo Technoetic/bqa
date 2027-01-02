@@ -22,7 +22,10 @@ test('bare declared calibrated verifier and dual reader cannot promote; incomple
   const ok=classifyVerificationBasis([physical()],{claimedStatus:'iso_graded'});assert.equal(ok.strongestRank,4);assert.equal(ok.isCertification,false);
   const duplicate=classifyVerificationBasis([physical(),physical({recordId:'other'})],{claimedStatus:'iso_graded'}); assert.equal(duplicate.measuredCount,0);
   const result={recordId:'dual1',labelId:'label-1',basis:'dual_independent_reader',readersAgreed:true,readerResults:[{readerId:'R1',runId:'run1',labelId:'label-1',recordedAt:'2026-01-01',ok:true,payloadDigest:'a'.repeat(64)},{readerId:'R2',runId:'run2',labelId:'label-1',recordedAt:'2026-01-01',ok:true,payloadDigest:'a'.repeat(64)}]};
-  assert.equal(classifyVerificationBasis([result]).strongestRank,3);
+  const unpinned=classifyVerificationBasis([result]);
+  assert.equal(unpinned.strongestRank,0);
+  assert.equal(unpinned.readerChecks[0].agreement,true);
+  assert.equal(unpinned.readerChecks[0].independent,false);
   for(const delta of [{readerId:'R1'},{runId:'run1'},{payloadDigest:'b'.repeat(64)},{labelId:'other'}]) assert.equal(classifyVerificationBasis([{...result,readerResults:[result.readerResults[0],{...result.readerResults[1],...delta}]}]).strongestRank,0);
 });
 
