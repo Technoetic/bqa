@@ -111,11 +111,11 @@ test("assessStatisticalReadiness enforces BioQ-style absent / no_claim / weak / 
   assert.equal(singleLot.verdict, "no_claim");
   assert.ok(singleLot.reasons.includes("SINGLE_LOT_CONCENTRATION"));
 
-  const weak = assessStatisticalReadiness({ totalFirstTriggers: 12, distinctLabels: 12, distinctLots: 2 });
+  const weak = assessStatisticalReadiness({ totalFirstTriggers: 12, distinctLabels: 12, distinctLots: 2, independentVerified: true });
   assert.equal(weak.verdict, "weak");
   assert.equal(weak.claimAllowed, true);
 
-  const testable = assessStatisticalReadiness({ totalFirstTriggers: 50, distinctLabels: 50, distinctLots: 4 });
+  const testable = assessStatisticalReadiness({ totalFirstTriggers: 50, distinctLabels: 50, distinctLots: 4, independentVerified: true });
   assert.equal(testable.verdict, "testable");
   assert.equal(testable.claimAllowed, true);
 });

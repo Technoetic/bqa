@@ -8,7 +8,6 @@ import {
   checkReaderFreshness,
   generationLadder,
   BarcodeTelemetryTracker,
-  clopperPearsonLowerBound,
 } from "../lib/core/index.mjs";
 
 test("matchedControlSample is seed-reproducible, tolerance-bucketed and omits payloads", () => {
@@ -39,7 +38,8 @@ test("matchedControlSample is seed-reproducible, tolerance-bucketed and omits pa
   assert.equal(same.control.available, 8);
   assert.equal(same.control.selected, 3);
   assert.equal(same.control.n, 3);
-  assert.equal(same.control.lcl95, clopperPearsonLowerBound(3, same.control.n - same.control.pass));
+  assert.equal(same.control.lcl95, null);
+  assert.equal(a.confidence.status, "descriptive_only");
   assert.equal(same.treatment.n, 5);
   assert.equal(same.treatment.fprr, 0.8);
   assert.ok(!/"payload"\s*:/.test(JSON.stringify(a)));

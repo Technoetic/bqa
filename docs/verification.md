@@ -135,3 +135,7 @@ All v0.7.0 additions are opt-in or new entrypoints (`calibrate` CLI subcommand, 
 ## v0.8.0 evidence scope regression
 
 `test/v080-evidence-calibration-scope.test.mjs` exercises bare physical/dual labels, expired and conflicting verifier provenance, duplicate identities including cross-stratum duplicates, repeated observation units, 9 paper vs 100 film records, CLI/core/bundle parity, diagnostic stratum propagation, UNKNOWN/conflicting outcomes, missing run/event IDs, unmatched runs and deterministic within-run permutation under an explicit assumption. Existing positive synthetic fixtures now contain distinct declared record identities; they are not field measurements. The [input contract](calibration-evidence.md) describes abstention and the unverified statistical/device assumptions.
+
+## v0.11.0 statistical evidence regressions
+
+`test/v0110-statistical-readiness.test.mjs`, `test/v0110-matched-controls.test.mjs` and `test/v0110-stratified-comparison.test.mjs` exercise default independence abstention, zero/unknown denominators, delimiter/type collisions, null/invalid covariates, duplicate identities, incomplete fixed-mix coverage, the Simpson reversal and paired image outcome transitions. See [statistical comparison](statistical-comparison.md). These offline controls do not verify live MES, physical scanner/label performance, or ISO grades.
