@@ -137,6 +137,57 @@ export function summarize(rows, stage) {
     singleLabelExactRate:singleton?outcome.exact/singleton:null};
 }
 
+/**
+ * Matched observations on each same input frame (not independent trials).
+ * All nine outcome types retained. Engine errors remain explicit; missing
+ * observations never enter the paired denominator.
+ */
+export function summarizePairs(rows) {
+  const outcomes=["exact","wrong","noRead","blockedAmbiguous","unsafeAccept",
+    "unexpectedAmbiguous","rejected","emptyNoRead","engineError"];
+  const allowed=new Set(outcomes);
+  const transitions=Object.fromEntries(outcomes.map(a=>[a,Object.fromEntries(outcomes.map(b=>[b,0]))]));
+  let excluded=0,inputErrors=0,missingStage=0,paired=0,singleton=0,empty=0,multi=0;
+  let gainedExact=0,lostExact=0,bothExact=0,neitherExact=0,newUnsafe=0,resolvedUnsafe=0,bothUnsafe=0;
+  let unknownSafetyPairs=0,engineErrorSingletonPairs=0;
+  const unsafe=outcome=>["wrong","unsafeAccept"].includes(outcome);
+  for (const row of rows) {
+    if (row.excludedReason!==undefined) { excluded++; continue; }
+    if (row.inputError!==undefined) { inputErrors++; continue; }
+    const before=row.direct?.outcome,after=row.retryEnabled?.outcome;
+    if (before===undefined||after===undefined) { missingStage++; continue; }
+    ensure(allowed.has(before)&&allowed.has(after),"unknown paired benchmark outcome");
+    ensure(Number.isSafeInteger(row.labelCount)&&row.labelCount>=0&&row.labelCount<=128,"invalid paired label count");
+    ensure(row.labelCount===1||before!=="exact"&&after!=="exact","exact requires singleton ground truth");
+    transitions[before][after]++;
+    paired++;
+    if (row.labelCount===1) {
+      singleton++;
+      if (before==="engineError"||after==="engineError") engineErrorSingletonPairs++;
+      if (before==="exact"&&after==="exact") bothExact++;
+      else if (before==="exact") lostExact++;
+      else if (after==="exact") gainedExact++;
+      else neitherExact++;
+    } else if (row.labelCount===0) empty++;
+    else multi++;
+    if (before==="engineError"||after==="engineError") unknownSafetyPairs++;
+    else if (!unsafe(before)&&unsafe(after)) newUnsafe++;
+    else if (unsafe(before)&&!unsafe(after)) resolvedUnsafe++;
+    else if (unsafe(before)&&unsafe(after)) bothUnsafe++;
+  }
+  return {scope:"same-frame paired descriptive comparison; independent physical units not verified",
+    declared:rows.length,paired,excluded,inputErrors,missingStage,singleton,multi,empty,transitions,
+    singletonExact:{bothExact,gainedExact,lostExact,neitherExact,engineErrorSingletonPairs,
+      delta:singleton?(gainedExact-lostExact)/singleton:null},
+    exactScope:"operational exact outcome among all paired singleton calls; engine errors are non-exact, not evidence about optical quality",
+    unsafe:{newUnsafe,resolvedUnsafe,bothUnsafe,unknownSafetyPairs,knownSafetyPairs:paired-unknownSafetyPairs,
+      delta:paired>unknownSafetyPairs?(newUnsafe-resolvedUnsafe)/(paired-unknownSafetyPairs):null},
+    engineErrorPairs:unknownSafetyPairs,
+    unsafeScope:"wrong or unsafe acceptance observed; comparison denominator requires both outcomes known (no engine error); absence is not proof of safety",
+    independentUnitsVerified:false,inferentialClaim:false,
+    timingCompared:false};
+}
+
 async function perform(frame,labels,recover,budgetMs) {
   const start=performance.now();
   try {
@@ -188,7 +239,7 @@ export async function benchmarkRealImages({manifestPath, budgetMs=500}={}) {
     dataset:m.dataset,manifestSha256:hash(raw),engineVersion:BQA_ENGINE_VERSION,nodeVersion:process.version,
     budgetMs,settings:{code39Mod43:false,aimLine:false,formatFilter:false,timing:"warm reader, sequential wall-clock per call; retry budget is soft; IO and conversion excluded"},
     inventory:{declared:m.images.length,excluded,inputErrors,evaluated:direct.evaluated},
-    direct,retryEnabled,rescuedAfterNoRead:rescued,results};
+    direct,retryEnabled,rescuedAfterNoRead:rescued,paired:summarizePairs(results),results};
 }
 
 async function main(args) {

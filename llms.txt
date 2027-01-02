@@ -1,4 +1,4 @@
-# BarcodeQA (`mes-barcode-bqa`) v0.10.0 — LLM & Operator Navigation Guide
+# BarcodeQA (`mes-barcode-bqa`) v0.11.0 — LLM & Operator Navigation Guide
 
 > Zero-runtime-dependency industrial Barcode Quality Assurance (BQA) engine for Web MES, thermal transfer printers (TPCL / ZPL II), GS1 Release 26.0 / GS1 Digital Link / EPC URN / EPCIS 2.0.1, and offline barcode verification.
 > Runs on Node.js >= 22.16.0 (ESM) and browsers (`dist/mes-barcode-bqa.mjs`, `dist/mes-barcode-bqa.global.js`). `lib/core/*` has zero `node:*` imports.
@@ -74,7 +74,7 @@
 - `docs/reference/error-codes.md` — Generated error code catalogue (38 codes).
 - `docs/verification.md` — Verification methodology and evidence boundaries.
 - `docs/standards-and-math.md` — GS1 / ISO geometry, integer-dot math, Clopper-Pearson & SAVi LCL, RS erasure, EPC/EPCIS, GLS/BLS/L1/PDRS/DerSimonian-Laird/ensemble-drift, DONUTS/Lucky/RL/BID/RCR/Radon/L.A.Cosmic/illumination/homography/DFT, conformal calibration.
-- `docs/references.md` — Numbered bibliography (124 references) and license boundaries.
+- `docs/references.md` — Numbered bibliography (128 references) and license boundaries.
 
 ## v0.8.0 calibration evidence migration
 - `calibrate` and `periodic --mode cooccur`: see [calibration evidence contract](docs/calibration-evidence.md). Bare source labels, repeated units, cross-stratum pooling, unknown outcomes and missing run/event IDs no longer support high-rung or inferential claims. Caller-supplied records are not authenticated physical evidence.
@@ -86,3 +86,6 @@
 - See [MSA/SPC evidence](docs/msa-spc-evidence.md): repeat-aware, row-order-independent MSA v2; separate item/class/trial rates; fixed-sample rare-event intervals and geometric g-chart; degenerate/insufficient Ppk withheld.
 - See [compound drift benchmark](docs/compound-drift-benchmark.md): fixed synthetic controls, not field performance.
 - See [real image benchmark](docs/real-image-benchmark.md): caller-owned hashed full frames, separate direct/retry-enabled scope, exact bytes, unsafe multi-label accept and timing.
+
+## v0.11.0 statistical evidence and fixed-mix comparison
+- [Statistical comparison](docs/statistical-comparison.md): prefer `kpiEvidence` over legacy numeric placeholders; conditional statistical readiness; typed matched-control keys, missing/duplicate/unmatched counts; `node scripts/compare-strata.mjs examples/fixed-mix-comparison.json`; paired real-image transitions. Not population certification or causal inference.

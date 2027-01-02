@@ -132,7 +132,7 @@ Configure `BQA_SERVER_TOKEN` through the host's secret store, then run `node scr
 | `POST /approve` | Accept `payload` or canonical UTF-8 `payloadBytesBase64`. If both are supplied they must agree. Supports `qrEcc`, `code39Mod43`, `requiredAis`, `labelId`, `labelGeneration`, `emitZpl` and `forceDotmap`. The 13-case test runs by default. `maxNoReads` always enables it. |
 | `POST /decode` | One byte per pixel via `grayBase64`, `width` and `height`. By default ink is 255. Use `invertLuminance:true` for ordinary grayscale. Passing `labelId` with `labelGeneration` checks the current format and bytes, including the stored Code 39 policy. |
 | `POST /scan-attempts` | Use the operation contract above. A mismatch counts as MISREAD, returns 409 and creates no local commit. |
-| `GET /kpi` | First-attempt counts, per-stratum rates, latency, failure layers and one-sided confidence bounds |
+| `GET /kpi` | First-attempt counts, per-stratum rates, latency, failure layers and conditional legacy bounds; use [kpiEvidence](statistical-comparison.md) for measurement scope and null-on-unmeasured fields |
 | `POST /verify-results` | Provide `labelId`, `verifierModel`, `standard` and `overallGrade`. Supplied calibration dates are checked against `recordedAt`. Synthetic flags are rejected. |
 
 The service is process-local. Keep durable uniqueness constraints, rollback handling and audit history in the host MES. Never send a production label to a public demo. See [data handling](../SECURITY.md).

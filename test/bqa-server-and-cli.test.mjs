@@ -129,6 +129,11 @@ test("BQA HTTP server enforces loopback host, Bearer token auth, approval/decode
     assert.equal(kpi.totalFirstTriggers, 1, "replaying a receipt does not produce a new physical trigger");
     assert.equal(kpi.failureLayers.DUPLICATE_SCAN, 1);
     assert.equal(kpi.verifyRecordsCount, 1);
+    assert.equal(kpi.kpis.far, 0); // backwards-compatible numeric placeholder
+    assert.equal(kpi.kpiEvidence.kpis.far, null);
+    assert.equal(kpi.kpiEvidence.denominators.explicitNegativeOutcomes, 0);
+    assert.equal(kpi.kpiEvidence.kpis.meanDecodeMs, 12);
+    assert.equal(kpi.kpiEvidence.confidence.populationClaimAllowed, false);
   } finally {
     await srv.close();
   }

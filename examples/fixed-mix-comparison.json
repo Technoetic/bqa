@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "weights": [{"stratum": "stock-A", "weight": 1}, {"stratum": "stock-B", "weight": 1}],
+  "before": [{"stratum": "stock-A", "trials": 100, "successes": 90}, {"stratum": "stock-B", "trials": 10, "successes": 5}],
+  "after": [{"stratum": "stock-A", "trials": 20, "successes": 19}, {"stratum": "stock-B", "trials": 100, "successes": 54}]
+}

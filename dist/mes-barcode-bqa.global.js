@@ -1,4 +1,4 @@
-/* mes-barcode-bqa v0.10.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
+/* mes-barcode-bqa v0.11.0 — Standalone bundle with embedded notices. Rebuild with npm run build:browser. */
 
 (function (globalScope) {
   "use strict";
@@ -14,7 +14,7 @@
  * - Industrial 600 dpi class: 23.6 dots/mm (600 dpi) / 24.0 dots/mm (609.6 dpi)
  */
 
-const BQA_ENGINE_VERSION = "0.10.0";
+const BQA_ENGINE_VERSION = "0.11.0";
 const GS1_RELEASE_DEFAULT = "26.0";
 
 const PRINTER_PROFILES = Object.freeze({
@@ -13501,9 +13501,11 @@ class BarcodeTelemetryTracker {
   }
 
   /** Records a negative-test attempt (wrong label/barcode presented); accepted=true means False Acceptance */
-  recordNegativeAttempt({ falseAccepted = false } = {}) {
+  recordNegativeAttempt({ falseAccepted } = {}) {
     if (this.negativeAttempts.length >= this.maxAttempts) this.negativeAttempts.shift();
-    this.negativeAttempts.push({ falseAccepted: Boolean(falseAccepted) });
+    // Keep the legacy numeric KPI's coercion, but never treat an omitted or
+    // non-boolean result as a measured negative-control outcome in evidence.
+    this.negativeAttempts.push({ falseAccepted: Boolean(falseAccepted), explicitOutcome: typeof falseAccepted === "boolean" });
   }
 
   computeKpis({ confidenceAlpha = 0.05 } = {}) {
@@ -13535,6 +13537,32 @@ class BarcodeTelemetryTracker {
     const negTotal = this.negativeAttempts.length;
     const negAccepted = this.negativeAttempts.filter((a) => a.falseAccepted).length;
     const meanLat = latencies.length ? Number((latencies.reduce((a, b) => a + b, 0) / latencies.length).toFixed(2)) : 0;
+    const legacyKpis = {
+      fprr: n ? Number((pass / n).toFixed(6)) : 0,
+      nrr: n ? Number((noRead / n).toFixed(6)) : 0,
+      ser: n ? Number((misread / n).toFixed(6)) : 0,
+      far: negTotal ? Number((negAccepted / negTotal).toFixed(6)) : 0,
+      rescanRate: n ? Number((rescans / n).toFixed(6)) : 0,
+      meanDecodeMs: meanLat,
+      p95DecodeMs: percentile(latencies, 95),
+      p99DecodeMs: percentile(latencies, 99),
+      e2eFirstPassCommitRate: n ? Number((e2eOk / n).toFixed(6)) : 0,
+    };
+    const explicitNegative = this.negativeAttempts.filter(a => a.explicitOutcome === true);
+    const explicitNegativeAccepted = explicitNegative.filter(a => a.falseAccepted).length;
+    const scopedKpis = {
+      fprr: n ? legacyKpis.fprr : null,
+      nrr: n ? legacyKpis.nrr : null,
+      ser: n ? legacyKpis.ser : null,
+      far: explicitNegative.length ? Number((explicitNegativeAccepted / explicitNegative.length).toFixed(6)) : null,
+      rescanRate: n ? legacyKpis.rescanRate : null,
+      meanDecodeMs: latencies.length ? legacyKpis.meanDecodeMs : null,
+      p95DecodeMs: latencies.length ? legacyKpis.p95DecodeMs : null,
+      p99DecodeMs: latencies.length ? legacyKpis.p99DecodeMs : null,
+      e2eFirstPassCommitRate: n ? legacyKpis.e2eFirstPassCommitRate : null,
+    };
+    const latencyEligible = n - noRead;
+    const scopedFirstAttempts = Array.from(groups.values()).reduce((sum, row) => sum + row.total, 0);
 
     return {
       totalFirstTriggers: n,
@@ -13546,16 +13574,36 @@ class BarcodeTelemetryTracker {
         fprr:Number((row.pass/row.total).toFixed(6)),
         fprrOneSidedLcl95:clopperPearsonLowerBound(row.total,row.total-row.pass),
       })),
-      kpis: {
-        fprr: n ? Number((pass / n).toFixed(6)) : 0,
-        nrr: n ? Number((noRead / n).toFixed(6)) : 0,
-        ser: n ? Number((misread / n).toFixed(6)) : 0,
-        far: negTotal ? Number((negAccepted / negTotal).toFixed(6)) : 0,
-        rescanRate: n ? Number((rescans / n).toFixed(6)) : 0,
-        meanDecodeMs: meanLat,
-        p95DecodeMs: percentile(latencies, 95),
-        p99DecodeMs: percentile(latencies, 99),
-        e2eFirstPassCommitRate: n ? Number((e2eOk / n).toFixed(6)) : 0,
+      kpis: legacyKpis,
+      // The existing numeric fields above and below remain for compatibility.
+      // This explicit evidence view distinguishes an observed zero from no
+      // measurement and separates retained windows from population inference.
+      kpiEvidence: {
+        schemaVersion: 1,
+        scope: "retained_attempts",
+        kpis: scopedKpis,
+        denominators: {
+          firstAttempts: n,
+          scopedFirstAttempts,
+          unscopedFirstAttempts: n - scopedFirstAttempts,
+          negativeAttempts: negTotal,
+          explicitNegativeOutcomes: explicitNegative.length,
+          explicitNegativeFalseAccepted: explicitNegativeAccepted,
+          unknownNegativeOutcomes: negTotal - explicitNegative.length,
+          latencyEligible,
+          measuredDecodeLatencies: latencies.length,
+          unmeasuredEligibleLatencies: latencyEligible - latencies.length,
+        },
+        farStatus: !explicitNegative.length ? "unmeasured" : explicitNegative.length === negTotal ? "measured" : "partial",
+        latencyStatus: !latencies.length ? "unmeasured" : latencies.length === latencyEligible ? "measured" : "partial",
+        confidence: {
+          independentVerified: null,
+          populationClaimAllowed: false,
+          populationFprrOneSidedLcl95: null,
+          populationFprrOneSidedLcl: null,
+          legacyBounds: "conditional_arithmetic_only",
+          reason: "Tracker counts do not establish independent physical labels, lot coverage, or sampling representativeness.",
+        },
       },
       fprrOneSidedLcl95: n ? clopperPearsonLowerBound(n,n-pass) : 0,
       ...(confidenceAlpha === 0.05 ? {} : {confidenceAlpha, fprrOneSidedLcl:clopperPearsonLowerBound(n,n-pass,confidenceAlpha)}),
@@ -13788,30 +13836,52 @@ function assessStatisticalReadiness({
   totalRetries = 0,
   distinctLabels = null,
   distinctLots = null,
-  independentVerified = true,
+  independentVerified = null,
   minTestableSamples = 30,
 } = {}) {
-  const n = Number(totalFirstTriggers);
+  const n = totalFirstTriggers;
   if (!Number.isSafeInteger(n) || n < 0) throw new Error("INVALID_TRIALS");
-  const reasons = [];
+  if (!Number.isSafeInteger(totalRetries) || totalRetries < 0 ||
+      !Number.isSafeInteger(minTestableSamples) || minTestableSamples < 1 ||
+      [distinctLabels, distinctLots].some(value => value != null &&
+        (!Number.isSafeInteger(value) || value < 0 || value > n)) ||
+      (distinctLabels != null && distinctLots != null && distinctLots > distinctLabels)) {
+    throw new Error("INVALID_READINESS_COUNTS");
+  }
+  if (independentVerified !== null && typeof independentVerified !== "boolean") {
+    throw new Error("INVALID_READINESS_INDEPENDENCE");
+  }
+  const evidence = {
+    independentVerified, distinctLabels: distinctLabels ?? null, distinctLots: distinctLots ?? null,
+    evidenceScope: "caller_declared_not_independently_authenticated",
+    representativenessVerified: false,
+    isCertification: false,
+  };
   if (n === 0) {
     return {
       verdict: "absent",
       claimAllowed: false,
       n: 0,
+      ...evidence,
       reasons: ["NO_FIRST_ATTEMPT_RECORDS"],
       canDo: [],
       cannotDo: ["Cannot compute first-pass read rate or confidence bounds without observations."],
       means: "No first-attempt scan records exist in this scope.",
     };
   }
-  if (independentVerified === false) {
-    reasons.push("NON_INDEPENDENT_OBSERVATIONS");
+  const reasons = [];
+  if (independentVerified !== true) {
+    reasons.push(independentVerified === false ? "NON_INDEPENDENT_OBSERVATIONS" : "INDEPENDENCE_UNVERIFIED");
   }
-  if (distinctLabels != null && Number.isFinite(distinctLabels) && distinctLabels < Math.ceil(n * 0.5)) {
-    reasons.push("REPEATED_LABEL_DOMINANCE");
+  if (distinctLabels == null) {
+    reasons.push("LABEL_COUNT_UNVERIFIED");
+  } else if (distinctLabels < n) {
+    reasons.push("NON_UNIQUE_LABELS");
+    if (distinctLabels < Math.ceil(n * 0.5)) reasons.push("REPEATED_LABEL_DOMINANCE");
   }
-  if (distinctLots != null && Number.isFinite(distinctLots) && distinctLots < 2 && n >= 10) {
+  if (distinctLots == null || distinctLots === 0) {
+    reasons.push("LOT_COUNT_UNVERIFIED");
+  } else if (distinctLots < 2 && n >= 10) {
     reasons.push("SINGLE_LOT_CONCENTRATION");
   }
   if (reasons.length > 0) {
@@ -13820,10 +13890,11 @@ function assessStatisticalReadiness({
       claimAllowed: false,
       n,
       totalRetries,
+      ...evidence,
       reasons,
       canDo: ["Describe observed counts inside the recorded batch only."],
       cannotDo: ["Do not use n as independent trials for population Clopper-Pearson LCL or line-wide certification."],
-      means: "Observations fail independence or multi-lot diversity requirements; population confidence bounds are refused.",
+      means: "Independent unique physical labels and lot coverage are absent, unverified, or insufficient; population confidence claims are refused.",
     };
   }
   if (n < minTestableSamples) {
@@ -13832,10 +13903,11 @@ function assessStatisticalReadiness({
       claimAllowed: true,
       n,
       totalRetries,
+      ...evidence,
       reasons: [`BELOW_MIN_TESTABLE_SAMPLES:${minTestableSamples}`],
-      canDo: ["Report exact observed counts and wide conservative Clopper-Pearson / SAVi bounds."],
-      cannotDo: ["Do not claim 99.9% reliability (requires >= 2,995 zero-failure independent first attempts)."],
-      means: "Sample size is small; descriptive statistics and wide conservative bounds are allowed.",
+      canDo: ["Report observed counts and conservative bounds conditional on caller-declared independence."],
+      cannotDo: ["Do not claim a reliability target without an adequate conditional confidence bound and representative sampling."],
+      means: "Small sample: conditional statistical arithmetic is allowed, but no sampling or system certification is established.",
     };
   }
   return {
@@ -13843,10 +13915,11 @@ function assessStatisticalReadiness({
     claimAllowed: true,
     n,
     totalRetries,
+    ...evidence,
     reasons: [],
-    canDo: ["Report observed FPRR, Clopper-Pearson LCL, and Anytime-Valid SAVi lower confidence sequence."],
-    cannotDo: ["Never substitute statistical read rates for calibrated physical ISO/IEC 15426-1/-2 verifier grades."],
-    means: "Independent first-attempt observations meet minimum sample diversity for exact confidence bounds.",
+    canDo: ["Report observed FPRR, Clopper-Pearson LCL, and Anytime-Valid SAVi lower confidence sequence, conditional on the stated assumptions."],
+    cannotDo: ["Never substitute statistical read rates for calibrated physical ISO/IEC 15426-1/-2 verifier grades or claim line-wide representativeness."],
+    means: "Caller-declared independent, unique first-attempt labels and lot counts satisfy the minimum checks; independence and representativeness are not authenticated by BQA.",
   };
 }
 
@@ -14679,37 +14752,106 @@ function contractPrng(seed) {
   };
 }
 
-function fprrStats(items) {
+function fprrStats(items, allowBounds) {
   const n = items.length;
   const pass = items.filter((a) => a.outcome === "PASS").length;
   return {
     n,
     pass,
-    fprr: n ? Number((pass / n).toFixed(6)) : 0,
-    lcl95: n ? clopperPearsonLowerBound(n, n - pass) : 0,
+    fprr: n ? Number((pass / n).toFixed(6)) : null,
+    lcl95: n && allowBounds ? clopperPearsonLowerBound(n, n - pass) : null,
   };
 }
 
+function record(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function covariatesFromAttempt(attempt, matchKeys) {
-  if (attempt && typeof attempt.covariates === "object" && attempt.covariates !== null) {
-    return attempt.covariates;
+  if (Object.hasOwn(attempt, "covariates")) {
+    if (attempt.covariates == null) return { reason: "missingCovariates" };
+    if (!record(attempt.covariates)) return { reason: "invalidCovariates" };
+    return { values: attempt.covariates, source: "explicit" };
   }
-  const key = String(attempt?.stratumKey ?? "");
-  const parts = key.split("|");
-  const map = Object.create(null);
-  if (matchKeys.length > 0 && parts.length > 0) {
-    for (let i = 0; i < matchKeys.length; i++) {
-      map[matchKeys[i]] = i < parts.length ? parts[i] : (i === matchKeys.length - 1 && parts.length > matchKeys.length ? parts.slice(i).join("|") : "na");
+  // Legacy "|" encoding is only interpretable when its arity matches
+  // exactly. Never concatenate extras, invent "na", or infer numeric types.
+  if (attempt.stratumKey == null || attempt.stratumKey === "") return { reason: "missingCovariates" };
+  if (typeof attempt.stratumKey !== "string") return { reason: "invalidCovariates" };
+  const parts = attempt.stratumKey.split("|");
+  if (parts.length !== matchKeys.length) return { reason: "ambiguousLegacyStratum" };
+  return { values: Object.fromEntries(matchKeys.map((key, i) => [key, parts[i]])), source: "legacy" };
+}
+
+function matchedBucket(attempt, matchKeys, tolerances) {
+  const parsed = covariatesFromAttempt(attempt, matchKeys);
+  if (parsed.reason) return parsed;
+  const parts = [];
+  const entries = [];
+  for (const key of matchKeys) {
+    const value = Object.hasOwn(parsed.values, key) ? parsed.values[key] : undefined;
+    if (value == null || (typeof value === "string" && !value.trim())) return { reason: "missingCovariates" };
+    if (typeof value === "number" && Number.isFinite(value)) {
+      if (Object.hasOwn(tolerances, key)) {
+        const bin = Math.round(value / tolerances[key]);
+        if (!Number.isSafeInteger(bin)) return { reason: "invalidCovariates" };
+        parts.push([key, "number-bin", bin]);
+      } else {
+        parts.push([key, "number", value]);
+      }
+    } else if (typeof value === "string" || typeof value === "boolean") {
+      parts.push([key, typeof value, value]);
+    } else {
+      return { reason: "invalidCovariates" };
+    }
+    entries.push([key, value]);
+  }
+  // A structured array encodes field boundaries, value types and bucket
+  // representation; delimiter strings and numeric literals cannot collide.
+  return { key: JSON.stringify(parts), covariates: Object.fromEntries(entries), source: parsed.source };
+}
+
+// These are caller-supplied opaque physical identities, not payload/GTIN.
+// A numeric identifier and its exact decimal-string form denote the same ID;
+// distinct aliases on a row are reserved together. Never emit the IDs.
+function matchedIdentities(attempt, fields) {
+  const ids = new Set();
+  let invalid = false;
+  for (const field of fields) {
+    if (!Object.hasOwn(attempt, field) || attempt[field] == null) continue;
+    const value = attempt[field];
+    if ((typeof value === "string" && !!value && value.trim() === value && value.length <= 256) ||
+        (typeof value === "number" && Number.isSafeInteger(value))) {
+      ids.add(String(value));
+    } else {
+      invalid = true;
     }
   }
-  return map;
+  return { ids, invalid };
+}
+
+function repeatedIdentityRows(rows, field) {
+  const owners = new Map();
+  rows.forEach((row, idx) => {
+    for (const id of row[field].ids) {
+      if (!owners.has(id)) owners.set(id, []);
+      owners.get(id).push(idx);
+    }
+  });
+  const duplicates = new Set();
+  for (const indices of owners.values()) {
+    if (indices.length > 1) for (const idx of indices) duplicates.add(idx);
+  }
+  return duplicates;
 }
 
 /**
  * Deterministic matched-control sample plan.
- * @param {object|Array} trackerSnapshot BarcodeTelemetryTracker or {firstAttempts|attempts:[{stratumKey,outcome,arm?,covariates?}]}
+ * @param {object|Array} trackerSnapshot BarcodeTelemetryTracker or {firstAttempts|attempts:[{stratumKey,outcome,arm?,covariates?,eventId?,labelId?}]}
  * @param {object} [options]
- * @returns {object} plan with counts, FPRR and exact Clopper-Pearson LCLs (no payloads/PII)
+ * @returns {object} descriptive plan with counts, FPRR and coverage (no physical IDs/payloads)
+ * Only an explicit independent-representative-sampling declaration, complete
+ * unique physical identities and clean explicit-arm rows permit conditional
+ * one-sided Clopper-Pearson bounds. Matching itself proves neither assumption.
  */
 function buildMatchedControlSample(trackerSnapshot, {
   seed = 42,
@@ -14718,39 +14860,84 @@ function buildMatchedControlSample(trackerSnapshot, {
   nPerKey = 3,
   treatmentArm = "treatment",
   controlArm = "control",
+  assumeIndependentRepresentativeObservations = false,
 } = {}) {
   const attempts = Array.isArray(trackerSnapshot)
     ? trackerSnapshot
     : (trackerSnapshot?.firstAttempts ?? trackerSnapshot?.attempts);
-  if (!Array.isArray(attempts) || !Number.isInteger(nPerKey) || nPerKey < 1) {
+  if (!Array.isArray(attempts) || !Number.isSafeInteger(nPerKey) || nPerKey < 1) {
     throw new Error("INVALID_CONTROL_SNAPSHOT");
   }
   if (!Number.isFinite(seed)) throw new Error("INVALID_CONTROL_SEED");
+  if (!Array.isArray(matchKeys) || !matchKeys.length ||
+      Array.from(matchKeys).some(k => typeof k !== "string" || !k.trim()) ||
+      new Set(matchKeys).size !== matchKeys.length ||
+      !record(tolerances) || Object.keys(tolerances).some(k =>
+        !matchKeys.includes(k) || !Number.isFinite(tolerances[k]) || tolerances[k] <= 0) ||
+      typeof treatmentArm !== "string" || !treatmentArm.trim() ||
+      typeof controlArm !== "string" || !controlArm.trim() || treatmentArm === controlArm ||
+      typeof assumeIndependentRepresentativeObservations !== "boolean") {
+    throw new Error("INVALID_CONTROL_OPTIONS");
+  }
+
+  const rows = Array.from(attempts, attempt => ({
+    attempt,
+    event: matchedIdentities(record(attempt) ? attempt : {}, ["eventId", "triggerId"]),
+    label: matchedIdentities(record(attempt) ? attempt : {}, ["labelId", "physicalLabelId"]),
+  }));
+  // Detect duplicates before eligibility filtering. A valid row cannot
+  // launder a colliding identity by hiding its duplicate in an invalid row.
+  const duplicateEvents = repeatedIdentityRows(rows, "event");
+  const duplicateLabels = repeatedIdentityRows(rows, "label");
+  const exclusions = {
+    invalidRows: 0, invalidOutcomes: 0, unknownArms: 0, invalidIdentities: 0,
+    duplicateIdentities: 0, missingCovariates: 0, invalidCovariates: 0,
+    ambiguousLegacyStratum: 0,
+  };
   const buckets = new Map();
-  attempts.forEach((attempt, idx) => {
-    if (!attempt || typeof attempt !== "object") return;
-    if (!["PASS", "NO_READ", "MISREAD", "UNVERIFIED"].includes(attempt.outcome)) return;
-    const covariates = covariatesFromAttempt(attempt, matchKeys);
-    const bucketParts = matchKeys.map((k) => {
-      const value = covariates[k];
-      if (typeof value === "number" && Number.isFinite(value) && Number.isFinite(tolerances[k]) && tolerances[k] > 0) {
-        return `${k}:${Math.round(value / tolerances[k])}`;
-      }
-      return `${k}:${value ?? "na"}`;
-    });
-    const bucketKey = bucketParts.join("|");
-    if (!buckets.has(bucketKey)) buckets.set(bucketKey, { bucketKey, covariates: { ...covariates }, treatment: [], control: [] });
-    const arm = attempt.arm ?? treatmentArm;
-    if (arm === controlArm) buckets.get(bucketKey).control.push({ idx, attempt });
-    else if (arm === treatmentArm) buckets.get(bucketKey).treatment.push({ idx, attempt });
+  let eligible = 0;
+  let legacyTreatmentArmRows = 0;
+  let legacyStratumRows = 0;
+  let missingEventIdRows = 0;
+  let missingLabelIdRows = 0;
+  rows.forEach(({attempt, event, label}, idx) => {
+    if (!record(attempt)) { exclusions.invalidRows++; return; }
+    if (duplicateEvents.has(idx) || duplicateLabels.has(idx)) { exclusions.duplicateIdentities++; return; }
+    if (event.invalid || label.invalid) { exclusions.invalidIdentities++; return; }
+    if (!["PASS", "NO_READ", "MISREAD", "UNVERIFIED"].includes(attempt.outcome)) { exclusions.invalidOutcomes++; return; }
+    const armAbsent = !Object.hasOwn(attempt, "arm");
+    const arm = armAbsent ? treatmentArm : attempt.arm;
+    if (arm !== controlArm && arm !== treatmentArm) { exclusions.unknownArms++; return; }
+    const parsed = matchedBucket(attempt, matchKeys, tolerances);
+    if (parsed.reason) { exclusions[parsed.reason]++; return; }
+    if (!buckets.has(parsed.key)) buckets.set(parsed.key, { covariates: parsed.covariates, treatment: [], control: [] });
+    buckets.get(parsed.key)[arm === controlArm ? "control" : "treatment"].push({ idx, attempt });
+    eligible++;
+    if (armAbsent) legacyTreatmentArmRows++;
+    if (parsed.source === "legacy") legacyStratumRows++;
+    if (!event.ids.size) missingEventIdRows++;
+    if (!label.ids.size) missingLabelIdRows++;
   });
 
+  const confidenceReasons = [];
+  if (!assumeIndependentRepresentativeObservations) confidenceReasons.push("INDEPENDENT_REPRESENTATIVE_SAMPLING_NOT_DECLARED");
+  if (missingEventIdRows || missingLabelIdRows) confidenceReasons.push("PHYSICAL_IDENTITIES_INCOMPLETE");
+  if (eligible !== rows.length) confidenceReasons.push("EXCLUDED_ROWS");
+  if (legacyTreatmentArmRows) confidenceReasons.push("ARMS_NOT_EXPLICIT");
+  if (!eligible) confidenceReasons.push("NO_ELIGIBLE_ROWS");
+  if (![...buckets.values()].some(b => b.treatment.length && b.control.length)) confidenceReasons.push("NO_COMPARABLE_BUCKETS");
+  const allowBounds = confidenceReasons.length === 0;
   const rnd = contractPrng(seed);
   const orderedKeys = [...buckets.keys()].sort();
   const plan = [];
   let treatmentTotal = 0;
   let controlSelectedTotal = 0;
   let controlAvailableTotal = 0;
+  let unmatchedTreatment = 0;
+  let unmatchedControl = 0;
+  let matchedControlSelected = 0;
+  let matchedControlAvailable = 0;
+  let matchedTreatment = 0;
   for (const key of orderedKeys) {
     const bucket = buckets.get(key);
     const controls = bucket.control.slice();
@@ -14759,16 +14946,23 @@ function buildMatchedControlSample(trackerSnapshot, {
       const j = Math.floor(rnd() * (i + 1));
       [controls[i], controls[j]] = [controls[j], controls[i]];
     }
+    // Retain legacy control-only sample selection, while explicitly marking
+    // buckets that have no comparison counterpart.
     const selected = controls.slice(0, nPerKey);
-    const treatmentStats = fprrStats(bucket.treatment.map((x) => x.attempt));
-    const controlStats = fprrStats(selected.map((x) => x.attempt));
+    const comparisonEligible = !!(bucket.treatment.length && bucket.control.length);
+    const treatmentStats = fprrStats(bucket.treatment.map((x) => x.attempt), allowBounds && comparisonEligible);
+    const controlStats = fprrStats(selected.map((x) => x.attempt), allowBounds && comparisonEligible);
     plan.push({
       bucketKey: key,
       covariates: bucket.covariates,
+      comparisonEligible,
+      unmatchedTreatment: bucket.control.length ? 0 : bucket.treatment.length,
+      unmatchedControl: bucket.treatment.length ? 0 : bucket.control.length,
       treatment: treatmentStats,
       control: {
         available: bucket.control.length,
         selected: selected.length,
+        unselected: bucket.control.length - selected.length,
         ...controlStats,
       },
       selectedControlIndices: selected.map((x) => x.idx),
@@ -14776,9 +14970,18 @@ function buildMatchedControlSample(trackerSnapshot, {
     treatmentTotal += treatmentStats.n;
     controlSelectedTotal += controlStats.n;
     controlAvailableTotal += bucket.control.length;
+    if (comparisonEligible) {
+      matchedTreatment += treatmentStats.n;
+      matchedControlSelected += controlStats.n;
+      matchedControlAvailable += bucket.control.length;
+    } else {
+      unmatchedTreatment += treatmentStats.n;
+      unmatchedControl += bucket.control.length;
+    }
   }
   return {
     method: "observed-matched-control-plan",
+    analysisVersion: 2,
     seed,
     matchKeys,
     tolerances,
@@ -14789,10 +14992,34 @@ function buildMatchedControlSample(trackerSnapshot, {
       treatment: treatmentTotal,
       controlSelected: controlSelectedTotal,
       controlAvailable: controlAvailableTotal,
+      matchedTreatment,
+      matchedControlSelected,
+      matchedControlAvailable,
+      unmatchedTreatment,
+      unmatchedControl,
+      controlUnselected: controlAvailableTotal - controlSelectedTotal,
+    },
+    coverage: {
+      providedRows: rows.length,
+      eligibleRows: eligible,
+      excludedRows: rows.length - eligible,
+      exclusions,
+      duplicateEventIdRows: duplicateEvents.size,
+      duplicateLabelIdRows: duplicateLabels.size,
+      missingEventIdRows,
+      missingLabelIdRows,
+      legacyTreatmentArmRows,
+      legacyStratumRows,
+    },
+    confidence: {
+      status: allowBounds ? "conditional_declared_sampling" : "descriptive_only",
+      reasons: confidenceReasons,
+      independenceVerified: false,
+      representativenessVerified: false,
     },
     payloadOmitted: true,
     causalClaim: false,
-    notice: "관측 비교 계획이며 인과 증명이 아님. 페이로드·개인정보는 포함하지 않음.",
+    notice: "관측 비교 계획이며 인과 증명이 아님. 물리 식별자와 원본 페이로드 필드는 출력하지 않음. 매칭에 지정한 공변량은 출력되므로 비민감 값만 사용. 가정에 따른 구간은 독립성 또는 대표성의 입증이 아님.",
   };
 }
 
@@ -17805,9 +18032,23 @@ async function overlayLabelDiagnostics(request = {}, {
         ? detectLayerDisagreement(kpis, { holmCorrection: true, minPerStratum: 5 })
         : { signals: [], comparedPairs: 0, suppressedByHolm: 0 };
       const leadTags = [];
-      if (dis.signals.length > 0) {
+      // The snapshot contains aggregated counts, not independent physical
+      // sample identities. Keep observed drops as exploratory diagnostic leads,
+      // but do not present conditional Fisher/LCL arithmetic as established
+      // significance, or as a population-quality result.
+      const signals = dis.signals.map(signal => ({
+        ...signal,
+        higher: { ...signal.higher, lcl95: null },
+        lower: { ...signal.lower, lcl95: null },
+        pValue: null,
+        holmAdjustedP: null,
+        holmSignificant: null,
+        inferenceEstablished: false,
+        reason: "Exploratory observed rate drop; independent samples and comparable strata have not been established.",
+      }));
+      if (signals.length > 0) {
         leadTags.push("read_rate_degradation");
-        addFactor("read_rate_degradation", "telemetry_disagreement", `${dis.signals.length} Holm-significant stratum drop(s)`);
+        addFactor("read_rate_degradation", "telemetry_disagreement", `${signals.length} exploratory observed stratum drop(s); inference not established`);
       }
       if ((kpis.failureLayers?.GS1_PARSE_ERROR ?? 0) > 0) {
         leadTags.push("gs1_syntax_or_separator");
@@ -17818,8 +18059,9 @@ async function overlayLabelDiagnostics(request = {}, {
         axis: "telemetry_disagreement",
         status: "ok",
         scoreSpace: "observational_fprr",
-        headline: `Readiness ${readiness.verdict}; ${dis.signals.length} Holm-significant drop(s) across ${dis.comparedPairs} pair(s)`,
-        metrics: { readiness, signals: dis.signals, suppressedByHolm: dis.suppressedByHolm ?? 0 },
+        headline: `Readiness ${readiness.verdict}; ${signals.length} exploratory drop(s) across ${dis.comparedPairs} pair(s); significance unverified`,
+        metrics: { readiness, signals, inferenceEstablished: false, suppressedByHolm: null,
+          exploratorySuppressedByConditionalHolm: dis.suppressedByHolm ?? 0 },
         leadTags: [...new Set(leadTags)],
       });
     } catch (err) {
@@ -18759,6 +19001,117 @@ function blandAltman(pairs) {
   };
 }
 
+// === lib/core/stratified-comparison.mjs ===
+/**
+ * Descriptive before/after comparison under a fixed, caller-supplied mix.
+ * No inference of independence, intervention effect or ISO grade.
+ */
+const MAX_STRATA = 10000;
+const MAX_COUNT = 1_000_000_000;
+const MAX_WEIGHT = 1_000_000_000;
+const isRecord = obj => obj !== null && typeof obj === "object" && !Array.isArray(obj);
+const isId = id => typeof id === "string" && id.length <= 256 && id.trim() === id && id.length > 0;
+const boundedInt = (n,max) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+const ratio = (num,den) => den ? num/den : null;
+const compareIds = (a,b) => a < b ? -1 : a > b ? 1 : 0;
+
+function ensure(ok, detail) {
+  if (!ok) throw new Error("INVALID_STRATIFIED_COMPARISON: "+detail);
+}
+function keyed(rows, name, validate) {
+  ensure(Array.isArray(rows) && rows.length <= MAX_STRATA,name+" must be a bounded array");
+  const out=new Map();
+  for (const row of rows) {
+    ensure(isRecord(row) && isId(row.stratum),name+" requires a nonempty, bounded stratum ID");
+    ensure(!out.has(row.stratum),name+" duplicate stratum ID");
+    validate(row);
+    out.set(row.stratum,row);
+  }
+  return out;
+}
+function checkCounts(row) {
+  ensure(Object.hasOwn(row,"trials") && Object.hasOwn(row,"successes"),"specify missing counts explicitly as null");
+  ensure(row.trials === null || boundedInt(row.trials,MAX_COUNT),"trials must be a bounded integer or null");
+  ensure(row.successes === null || boundedInt(row.successes,MAX_COUNT),"successes must be a bounded integer or null");
+  ensure(row.trials === null || row.successes === null || row.successes <= row.trials,"successes exceed trials");
+  ensure(row.trials !== null || row.successes === null,"successes cannot be known without trials");
+}
+function describe(row) {
+  if (!row) return {status:"missing",trials:null,successes:null,rate:null};
+  const {trials,successes}=row;
+  if (trials===null || successes===null) return {status:"unknown",trials,successes,rate:null};
+  if (!trials) return {status:"zero_denominator",trials,successes,rate:null};
+  return {status:"observed",trials,successes,rate:successes/trials};
+}
+function crude(rows) {
+  let trials=0,successes=0,unknown=0,measured=0,zero=0;
+  for (const row of rows.values()) {
+    const d=describe(row);
+    if (d.status==="unknown") { unknown++; continue; }
+    trials+=d.trials;
+    successes+=d.successes;
+    if (d.status==="observed") measured++;
+    else zero++;
+  }
+  return {rows:rows.size,measuredStrata:measured,zeroDenominatorStrata:zero,unknownStrata:unknown,
+    measuredTrials:trials,measuredSuccesses:successes,observedOnlyRate:ratio(successes,trials),
+    completeSuppliedCounts:unknown===0,
+    rate:unknown===0?ratio(successes,trials):null};
+}
+
+/**
+ * Input: {schemaVersion:1, weights:[{stratum,weight}], before/after:[{stratum,trials,successes}]}.
+ * Positive integer relative weights must be declared independently of observed outcomes
+ * to be interpreted as a planned reference mix; this cannot be authenticated here.
+ * Absent rows, unknown counts and zero denominators prevent any standardization
+ * over that side of the specified mix. Never drop them or renormalize.
+ */
+function compareFixedStrata(input) {
+  ensure(isRecord(input) && input.schemaVersion===1,"unsupported schemaVersion");
+  const weights=keyed(input.weights,"weights",row=>{
+    ensure(boundedInt(row.weight,MAX_WEIGHT) && row.weight>0,"weight must be a positive bounded integer");
+  });
+  ensure(weights.size>0,"at least one planned stratum is required");
+  const before=keyed(input.before,"before",checkCounts);
+  const after=keyed(input.after,"after",checkCounts);
+  const ids=[...new Set([...weights.keys(),...before.keys(),...after.keys()])].sort(compareIds);
+  const totalWeight=[...weights.values()].reduce((s,w)=>s+w.weight,0);
+  const strata=ids.map(stratum=>{
+    const weight=weights.get(stratum)?.weight??null;
+    const b=describe(before.get(stratum)),a=describe(after.get(stratum));
+    return {stratum,planned:weight!==null,weight,weightShare:weight===null?null:weight/totalWeight,before:b,after:a,
+      observedBoth:b.status==="observed"&&a.status==="observed",
+      rateDelta:b.rate!==null&&a.rate!==null?a.rate-b.rate:null};
+  });
+  const planned=strata.filter(s=>s.planned);
+  const support=side=> {
+    const observed=planned.filter(s=>s[side].status==="observed");
+    const missing=planned.filter(s=>s[side].status!=="observed");
+    const observedWeight=observed.reduce((sum,s)=>sum+s.weight,0);
+    return {observedStrata:observed.length,plannedStrata:planned.length,observedWeight,
+      plannedWeight:totalWeight,weightCoverage:observedWeight/totalWeight,
+      unsupported:missing.map(s=>({stratum:s.stratum,status:s[side].status})),
+      rate:missing.length===0?observed.reduce((sum,s)=>sum+s[side].rate*s.weightShare,0):null};
+  };
+  const b=support("before"),a=support("after");
+  const common=planned.filter(s=>s.observedBoth);
+  const commonWeight=common.reduce((sum,s)=>sum+s.weight,0);
+  const rawBefore=crude(before),rawAfter=crude(after);
+  const rawDelta=rawBefore.rate===null||rawAfter.rate===null?null:rawAfter.rate-rawBefore.rate;
+  const fixedDelta=b.rate===null||a.rate===null?null:a.rate-b.rate;
+  return {schemaVersion:1,scope:"descriptive fixed-mix comparison; no causality, independence, or physical ISO claim",
+    weightPlan:{totalWeight,plannedStrata:weights.size,precommitmentVerified:false,renormalizesMissing:false},
+    crude:{before:rawBefore,after:rawAfter,rateDelta:rawDelta},
+    standardized:{before:b,after:a,rateDelta:fixedDelta,
+      status:fixedDelta===null?"incomplete_planned_mix":"complete_planned_mix",
+      commonStrata:common.length,commonWeight,commonWeightCoverage:commonWeight/totalWeight,
+      directionReversal:rawDelta===null||fixedDelta===null?null:rawDelta*fixedDelta<0},
+    unmatched:{beforeOnly:strata.filter(s=>before.has(s.stratum)&&!after.has(s.stratum)).map(s=>s.stratum),
+      afterOnly:strata.filter(s=>after.has(s.stratum)&&!before.has(s.stratum)).map(s=>s.stratum),
+      outsidePlan:strata.filter(s=>!s.planned).map(s=>s.stratum)},
+    strata};
+}
+
 // === lib/browser/mes-plugin.mjs ===
 /**
  * Drop-In Web MES Browser Plugin (`mes-barcode-bqa`).
@@ -19330,7 +19683,7 @@ function installMesBarcodePlugin(config = {}) {
   };
 }
 
-  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, detectGlareMaskLaplacian, mapGlareMaskToCodewordErasures, flattenIllumination2D, rectifyPerspective2D, estimateShift2DPhaseCorrelation, deconvolve1DBid, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, detectPeriodicDipBls, detectPeriodic1Norm, vetSpatialDefectAttribution, auditEnsembleDeviceDrift, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, VERIFICATION_BASIS_LADDER, assessPredictorReliability, classifyVerificationBasis, analyzeFailureCooccurrence, calibrateConformalGradeInterval, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, inspectAimScanInput, formatVerifierGradeNotation, empiricalQuantile, laneyPChart, ewmaChart, bernoulliCusum, percentilePpk, rareEventInterval, geometricGChart, individualsMovingRange, attributeAgreement, weightedKappa, intraclassCorrelation, blandAltman, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
+  const api = Object.freeze({ BQA_ENGINE_VERSION, GS1_RELEASE_DEFAULT, PRINTER_PROFILES, LABEL_SPECS, SST_PRESETS, getPrinterProfile, getLabelSpec, getSstPreset, mmToDotsCeil, mmToDotsFloor, validIntegerDotCandidates, code128Capacity, FINDING_KINDS, FAULT_HOOKS, ERROR_CODE_AREAS, ERROR_CODE_CATALOGUE, lookupErrorCode, BqaError, createBqaError, formatErrorPayload, makeFinding, partitionFindings, parseStrictJson, validateFaultSpec, readActiveFault, faultWarningMessage, resolveDeterministicNow, buildProvenanceEnvelope, renderErrorCodesMarkdown, AIM_IDENTIFIERS, parseAimIdentifier, isGs1AimIdentifier, isGs1VariableLengthAi, verifyGs1Mod10, computeGs1Mod10, parseGs1ElementString, parseMesBarcodePayload, parseGs1DigitalLink, buildGs1DigitalLink, digitalLinkToEpcUrn, epcUrnToDigitalLink, buildEpcisObjectEvent, CODE128_PATTERNS, encodeCode128Optimal, decodeCodewordsToString, extractSubpixelEdgesFromLine, decodeCode128EdgesTDistance, decodeCode128TDistance, decodeCode128Naive, computeCode39Mod43, encodeCode39, encodeItf14, encodeEan13, decodeCode39, decodeItf14, decodeEan13, evaluateEan13PosCompliance, planQrSymbol, planDataMatrixSymbol, encodeQrCode, verifyQrBitmap, encodeDataMatrix, verifyDataMatrixBitmap, rsComputeSyndromes, computeUecGrade, rsDecodeWithErasures, selectModulationErasures, encode1BitPng, encode1BitPngDataUrl, isIssuedArtifact, matchesApprovedScan, sha256Sync, sha256Hex, approve, renderPixelExactSvg, defaultPresetFor, validateAndApproveLabel, auditRenderedBarcodeSpec, recommendLabelPitch, buildTpclLabel, buildTpclGraphicDotmap, buildZplCode128Label, buildZpl2dLabel, buildTpcl2dLabel, buildZplGraphicDotmap, buildApprovedPrinterJob, ARTWORK_MODEL, ARTWORK_NOTICE, srgbToLinear, gradePrintGrowthIso15415, analyzeArtwork, robustChauvenetFilter, robustReflectanceBounds, qualifyExportedArtwork, sampleAtPhases, toGray255, degInkSpread, degBarShrink, degLowDensity, degOverDensity, degMotionBlur, degNoise, degMissingHeadDot, degDeadDotOrientation, assessThermalOrientationRisk, degPartialOcclusion, degRotate, degPerspective, degFractionalScale, degGlare, degQuietZoneIntrusion, buildDegradationSuite, runDegradationStressSuite, runBarcodeStressSuite, createEmbeddedReader, prepareOfflineReader, normalizeBarcodeKind, formatAllowed, normalizeReaderHit, decodeOfflineBarcode, detectGlareMaskLaplacian, mapGlareMaskToCodewordErasures, flattenIllumination2D, rectifyPerspective2D, estimateShift2DPhaseCorrelation, deconvolve1DBid, computePpm, computeMotionBlurOtf, computeCascadeLatency, rgbaToGrayscale, computeBlurMetrics, normalizeScanlineContrast, sampleRotatedScanline, decode1DMultiRowConsensus, decode1DAngularFan, evaluateAimLineCross, selectSingleAimLineBarcode, FrameConsensusGate, CLOSED_SET_LIMITATION, BINARIZATION_METHODS, binarizeMultiStage, runBinarizationVote, runPhaseSweep, runVisionCascadeCore, runVisionCascade, readClosedSet, estimateShift1DProjection, luckyStackFrames, deconvolve1DScanline, estimateOrientationRadon, gaussianBlur, motionBlurGray, addGaussianNoise, contrastScale, rotateGray, scaleGray, dotGainGray, damageGray, jpegGray, planeTiltGray, cylinderGray, waveGray, crumpleGray, buildBreakdownAxes, runBreakdownSuite, HAN_RE, HAN_G_RE, toHexUtf8, hangulKeyCount, codeToAsciiAlpha, isImeAlphaEvent, ScannerInputController, installAsciiScanGuard, detectPeriodicDipBls, detectPeriodic1Norm, vetSpatialDefectAttribution, auditEnsembleDeviceDrift, FAILURE_LAYERS, recordScanAttempt, IdempotentScanStore, VERIFIER_PARAMETER_SCHEMAS, validateVerifierParameters, validateIsoVerifierRecord, binomialFailureCdf, clopperPearsonMinSamples, clopperPearsonLowerBound, BarcodeTelemetryTracker, anytimeBetaMartingaleLogE, anytimeValidLowerBound, runEDetectorShift, detectBayesianBlocks, assessStatisticalReadiness, detectPeriodicDefect, detectBurstSegmentsLinear, buildMatchedControlSample, queryMultiLayerStatus, holmBonferroniAdjust, detectLayerDisagreement, generationLadder, checkReaderFreshness, assessPrintReadiness, classifyGenerationRevisit, assessFleetHeterogeneity, classifyRecurrenceIndependence, VERIFICATION_BASIS_LADDER, assessPredictorReliability, classifyVerificationBasis, analyzeFailureCooccurrence, calibrateConformalGradeInterval, SUPPORTED_SYMBOLOGIES, EXPERIMENTAL_CAPABILITIES, canonicalJsonStringify, explainLabelRequest, renderExplainText, buildBqaJsonSchema, applyAtomicJsonPatch, spotlightUntrustedData, buildReplayCommands, diagnoseScanDiscrepancy, overlayLabelDiagnostics, inspectAimScanInput, formatVerifierGradeNotation, empiricalQuantile, laneyPChart, ewmaChart, bernoulliCusum, percentilePpk, rareEventInterval, geometricGChart, individualsMovingRange, attributeAgreement, weightedKappa, intraclassCorrelation, blandAltman, compareFixedStrata, isApprovedPrintTarget, renderApprovedSvg, readBarcodePhoto, invalidatePrintTarget, approveOptimalLabelBarcode, computeVisibleAimFrame, createCameraCascade, validateScannerFrame, attachScanInput, connectWebSerialScanner, installMesBarcodePlugin });
   if (typeof globalScope !== "undefined") globalScope.MesBarcodeBqa = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);

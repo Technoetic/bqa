@@ -71,3 +71,7 @@ BarBeR 다운로드에 계정 및 조건 확인이 필요해 별도의 공개 �
 Node v24에서 1회 실행, 입력 제외/오류 0, 복원으로 회복된 경우 0, P95 각각 55.46 ms / 19.28 ms(순서 효과가 있으므로 비교 속도 주장은 하지 않음). 이 자료는 ZXing 계열 알고리즘의 테스트 자료라 독립 일반화 검증이 아닙니다. 데이터 자체는 재배포하지 않습니다. 합성 회귀 시험은 같은 payload의 물리적 두 라벨, 형식/바이트 불일치, 경로·해시 검증 및 P95 산식을 별도로 확인합니다.
 
 [BarBeR 공개 코드](https://github.com/Henvezz95/BarBeR)는 위치 검출과 평가 프로토콜의 참고 자료이며, [Beyond Visual Denoising](https://arxiv.org/abs/2612.27796)의 방법론과 같이 시각적 복원과 최종 목적 지표의 차이를 구분합니다. 어느 자료도 현장 판독률 보증이나 등급 인증으로 해석하지 않습니다.
+
+## v0.11.0 paired evidence
+
+`paired` reports the same-frame direct→retry-enabled transition matrix, singleton exact gains/losses and safety outcomes with errors and missing observations separate. It is a descriptive paired comparison, not independent physical-unit inference or a latency improvement test. See [statistical comparison](statistical-comparison.md).
